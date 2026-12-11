@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8fc">
+  <title>GeneLens · 基因与 RNA 修饰数据库</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css?v=20261211sources">
+  <script src="sql-wasm.js" defer></script>
+  <script src="report.js?v=20261211sources" defer></script>
+  <script src="assistant.js?v=20261211sources" defer></script>
+  <script src="compare.js?v=20261211sources" defer></script>
+  <script src="app.js?v=20261211sources" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <a href="#search" class="brand"><img src="logo.svg" width="38" height="38" alt="">GeneLens</a>
+    <nav aria-label="主要导航">
+      <a href="#search" data-page="search"><i data-i="search"></i>基因查询</a>
+      <a href="#compare" data-page="compare"><i data-i="compare"></i>基因对比</a>
+      <a href="#data" data-page="data"><i data-i="database"></i>数据库</a>
+      <a href="#stars" data-page="stars"><i data-i="star"></i>我的收藏</a>
+    </nav>
+    <div class="tools">
+      <a class="help plain" href="#sources" data-page="sources" aria-label="数据来源与说明" title="数据来源与说明"><i data-i="book"></i><span>数据来源</span></a>
+      <button class="ai-button" data-action="chat"><i data-i="spark"></i>AI 助手</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="search">
+    <div class="hero">
+      <div class="intro">
+        <h1>基因功能与 RNA 修饰查询</h1>
+        <p>检索人类基因功能，查看不同转录本的 RNA 修饰类型与位点数。</p>
+        <form id="lookup" autocomplete="off" role="search">
+          <div class="searchbar">
+            <i data-i="search"></i>
+            <input id="term" type="search" aria-label="基因符号、别名、编号或问题" placeholder="输入基因名、编号，或直接提问" maxlength="240" required>
+            <button class="primary" id="searchBtn" disabled>查询</button>
+          </div>
+          <div id="suggest" hidden></div>
+        </form>
+        <div class="examples"><span>常用基因</span><button>TP53</button><button>BRCA1</button><button>EGFR</button><button>MYC</button><button>MALAT1</button></div>
+      </div>
+    </div>
+    <div id="result" aria-live="polite"><div class="loading"><span class="spinner"></span>正在载入人类基因数据库…</div></div>
+  </section>
+  <section id="compare" hidden></section>
+  <section id="data" hidden></section>
+  <section id="stars" hidden></section>
+  <section id="sources" hidden></section>
+  <footer><span>GeneLens · 人类基因与 RNA 修饰数据库</span><div class="source-links" id="footerSources"></div></footer>
+</main>
+<dialog id="panel"><div class="dialogHead"><h2 id="panelTitle"></h2><button class="icon-btn" data-action="close" aria-label="关闭"><i data-i="x"></i></button></div><div id="panelBody"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
