@@ -202,6 +202,7 @@ async function explainPair(m){
   btn.disabled=true;$('pair-export').disabled=true;
   target.innerHTML=`<div class="waiting"><i class="spinner"></i><span>正在核对基因注释并整理中文解释…</span><button class="tiny-link" id="pair-original">直接看原文</button></div>`;
   $('pair-original').onclick=()=>task.controller.abort();
+  const stopWatching=watchModel(target,task);
   try{
     const result=await explain(functionQuestion('对比基因功能',m.targets),m.targets,{},task);
     if(pairTask!==task||!target.isConnected)return;
@@ -210,6 +211,7 @@ async function explainPair(m){
   }catch{
     if(pairTask===task)target.textContent='未能完成解读，请展开下方原文核对。';
   }finally{
+    stopWatching();
     if(pairTask===task){
       pairTask=null;btn.disabled=false;btn.innerHTML=label;$('pair-export').disabled=false;
     }

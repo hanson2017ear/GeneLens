@@ -1,6 +1,8 @@
 'use strict';
 // Only the page keeps the dialogue. A change of record starts a fresh conversation.
 let modelMode='auto', localModels={}, conversation, recommended='';
+let explanationDepth='standard';
+const depthLabels={brief:'一句话',standard:'标准',detail:'详细'};
 function setModelStatus(status){
   hasLocal=!!status.model;
   localModels=status.models||{};
@@ -8,7 +10,65 @@ function setModelStatus(status){
   try{
     const saved=localStorage.getItem('genelens-model');
     modelMode=localModels[saved]?saved:'auto';
+    const depth=localStorage.getItem('genelens-depth');
+    if(isLocal&&Object.hasOwn(depthLabels,depth))explanationDepth=depth;
   }catch{}
+}
+function engineState(status){
+  const name=status.models?.[status.mode||status.loaded]||'Qwen3';
+  if(status.phase==='loading')return '正在加载 '+name;
+  if(status.phase==='generating')return name+' 正在生成';
+  return status.loaded?name+' 已就绪':'按需加载';
+}
+async function engineStatus(){
+  const res=await fetch('/api/model/status',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+  if(!res.ok)throw Error('无法读取模型状态。');
+  return res.json();
+}
+async function showEngineStatus(){
+  const statusLine=$('engineState'),stop=$('stopModel');
+  if(!statusLine||!stop)return;
+  const paint=status=>{
+    statusLine.textContent=engineState(status);
+    stop.disabled=status.phase!=='idle';
+    stop.textContent=status.loaded?'释放内存':'清空缓存';
+  };
+  stop.onclick=async()=>{
+    stop.disabled=true;
+    try{
+      paint(await post('/api/model/stop',{}));
+      toast('已卸载模型并清空本次运行的解读缓存。');
+    }catch(e){toast(e.message);stop.disabled=false}
+  };
+  try{
+    const status=await engineStatus();
+    if(!statusLine.isConnected)return;
+    paint(status);
+    if(status.recommended)$('autoTip').textContent='按可用内存选择，当前建议使用 '+status.models[status.recommended]+'。';
+    if(status.phase!=='idle')setTimeout(()=>{
+      if(statusLine.isConnected&&$('panel').open)showEngineStatus();
+    },1500);
+  }catch{statusLine.textContent='状态暂不可用';stop.hidden=true}
+}
+// Only monitor local requests while their answer is still on screen.
+function watchModel(box,job){
+  if(!isLocal||apiKey||!hasLocal||!box.isConnected)return ()=>{};
+  let active=true,timer;
+  const start=Date.now();
+  const tick=async()=>{
+    if(!active||job.controller.signal.aborted||!box.isConnected)return;
+    const line=box.querySelector('.waiting span');
+    if(!line)return;
+    try{
+      const state=await engineStatus();
+      if(!active||!line.isConnected)return;
+      const seconds=Math.floor((Date.now()-start)/1000);
+      line.textContent=(state.phase==='idle'?'正在核对回答':engineState(state))+' · '+seconds+' 秒';
+    }catch{return}
+    timer=setTimeout(tick,1200);
+  };
+  timer=setTimeout(tick,900);
+  return ()=>{active=false;clearTimeout(timer)};
 }
 const assistantTitle=()=>hasLocal||apiKey?'AI 助手':'查询助手';
 function modelName(){
@@ -25,24 +85,33 @@ function config(){
     ['plus','增强 · Qwen3 4B',localModels.plus?'适合比较两个基因、解读英文摘要。首次回答需要加载模型。':'在作业文件夹中运行“下载增强模型.cmd”（约 2.5 GB）。'],
     ['lite','轻量 · Qwen3 0.6B',localModels.lite?'适合快速概述和内存紧张时使用。':'运行“下载本地模型.cmd”（约 640 MB）。']
   ];
-  const primaryMode=isLocal?`<h3>本地千问</h3>
-    <p>本地问答无需密钥。数量和比例由数据库计算，模型负责解释注释。模型闲置两分钟后释放内存。</p>
-    <form id="localModel">${options.map(([key,title,tip])=>`<label class="model-option"><input type="radio" name="mode" value="${key}" ${modelMode===key?'checked':''} ${key!=='auto'&&!localModels[key]?'disabled':''}><span><b>${title}</b><small>${tip}</small></span></label>`).join('')}
+  const primaryMode=isLocal?`<h3>Qwen3 · 本地模型</h3>
+    ${hasLocal?`<div class="engine-bar"><span id="engineState" role="status">正在读取状态…</span><button id="stopModel" type="button" class="tiny-link" disabled>释放内存</button></div>`:''}
+    <p class="engine-note">功能解读在本机完成，统计由数据库计算。模型闲置两分钟后自动卸载，最近的回答缓存在内存中，关闭程序后清空。</p>
+    <form id="localModel">${options.map(([key,title,tip])=>`<label class="model-option"><input type="radio" name="mode" value="${key}" ${modelMode===key?'checked':''} ${key!=='auto'&&!localModels[key]?'disabled':''}><span><b>${title}</b><small ${key==='auto'?'id="autoTip"':''}>${tip}</small></span></label>`).join('')}
+      ${hasLocal?`<fieldset class="depth"><legend>默认解读长度</legend><div>${Object.entries(depthLabels).map(([key,label])=>`<label><input type="radio" name="depth" value="${key}" ${key===explanationDepth?'checked':''}><span>${label}</span></label>`).join('')}</div></fieldset><small class="note">也可以直接追问“用一句话概括”或“详细讲讲”。</small>`:''}
       <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>`:
     `<h3>网页版 · 数据库直查</h3>
     <p>在浏览器里直接查询，无需登录或密钥。可以问“TP53 有哪些修饰？”或“哪条转录本位点最多？”。数量和占比由数据库计算。</p>
     <p>要用 Qwen3 解读基因功能，可${link(releases,'下载 Windows 离线版')}，解压后双击“一键启动”。</p>
+    <h3>本地 Qwen3 4B 示例报告</h3>
+    <div class="source-links">${link(publicSite+'examples/TP53.html','TP53 功能与修饰')}${link(publicSite+'examples/compare.html','TP53 与 BRCA1 对比')}</div>
     <form id="localModel"><div class="actions"><button class="primary">${apiKey?'切回数据库直查':'开始提问'}</button></div></form>`;
   dialog('助手设置',`<div class="article preferences">${primaryMode}
     <details ${apiKey?'open':''}><summary>在线模型 · DeepSeek（可选）</summary>
     <form id="settings"><label>DeepSeek API Key<input name="key" class="field wide" type="password" maxlength="300" autocomplete="off" placeholder="仅保存在本次打开的页面中"></label>
     <p class="note">连接后，解释问题和所需注释将发送到 DeepSeek，按你的账户计费。切换模式或刷新页面即清除密钥。</p>
     <div class="actions"><button class="outline">连接 DeepSeek</button></div></form></details></div>`);
+  if(isLocal&&hasLocal)showEngineStatus();
   $('localModel').onsubmit=e=>{
     e.preventDefault();apiKey='';
     if(isLocal){
       modelMode=e.target.elements.mode.value;
-      try{localStorage.setItem('genelens-model',modelMode)}catch{}
+      explanationDepth=e.target.elements.depth?.value||'standard';
+      try{
+        localStorage.setItem('genelens-model',modelMode);
+        localStorage.setItem('genelens-depth',explanationDepth);
+      }catch{}
     }
     modelChanged()
   };
@@ -84,7 +153,7 @@ function nextPrompts(ctx){
     ctx.route==='matrix'?[['比较占比','哪类修饰的占比差异最大？'],['比较数量','哪类修饰的位点数差异最大？'],['共同类别','两边共同收录哪些修饰？']]:
     ctx.route==='transcripts'&&ctx.ranking?.visible?.length?
     [['首条 m6A','第一条有多少个 m6A？'],ctx.ranking.list.length>1?['对比前两条','比较第一条和第二条的总位点数']:returnGene,['数据来源','查看数据来源']]:
-    ctx.route==='function'?[['一句话概括','用一句话概括'],['修饰分布','有哪些 RNA 修饰？'],['核对来源','依据是什么？']]:
+    ctx.route==='function'?[answerDepth(ctx.lastQuestion||'')==='brief'?['详细讲讲','详细讲讲它的功能']:['一句话概括','用一句话概括'],['修饰分布','有哪些 RNA 修饰？'],['核对来源','依据是什么？']]:
     ctx.route==='sites'||ctx.route==='both'?[ctx.exclude?['含 RNA 编辑','算上 RNA 编辑后总共有多少条修饰记录？']:['排除编辑','去掉 RNA 编辑后还有多少？'],['m6A 占比','m6A 占比呢？'],same?returnGene:pair?['功能对比','功能有什么区别？']:tx?returnGene:ranking]:
     [['功能与修饰','生成功能与修饰小结'],ranking,compare];
   return prompts.map(([label,q])=>`<button title="${esc(q)}" data-q="${esc(q)}">${label}</button>`).join('');
@@ -117,6 +186,7 @@ function openChat(q='',reset=false){
 const variants={這:'这',個:'个',轉:'转',錄:'录',幾:'几',條:'条',點:'点',飾:'饰',類:'类',別:'别',幹:'干',麼:'么',數:'数',講:'讲',嗎:'吗',從:'从',來:'来',與:'与',裡:'里',兩:'两',釋:'释',對:'对',較:'较',區:'区',單:'单',簡:'简',請:'请',說:'说',佔:'占',種:'种',總:'总',還:'还',編:'编',輯:'辑',體:'体',複:'复',異:'异',後:'后',樣:'样',資:'资',庫:'库',勢:'势',據:'据',隻:'只',為:'为',幫:'帮',見:'见',們:'们',機:'机',組:'组',碼:'码',號:'号',處:'处',結:'结',難:'难',話:'话',變:'变',關:'关',係:'系',統:'统',長:'长',細:'细',寫:'写'};
 const normalizeQuestion=q=>q.trim().normalize('NFKC').replace(/[\u4e00-\u9fff]/g,s=>variants[s]||s).replace(/什麽/g,'什么')
   .replaceAll('邊','边').replaceAll('計','计').replaceAll('雙','双').replaceAll('減','减').replaceAll('項','项')
+  .replaceAll('細','细').replaceAll('詳','详').replaceAll('說','说').replaceAll('開','开').replaceAll('話','话').replaceAll('編','编').replaceAll('碼','码').replaceAll('產','产')
   .replaceAll('連','连').replaceAll('鏈','链').replaceAll('網','网').replaceAll('獻','献').replaceAll('論','论')
   .replaceAll('報','报').replaceAll('彙','汇').replaceAll('讓','让').replaceAll('優','优').replaceAll('選','选')
   .replace(/(\btop)\s*(\d+)/ig,'前$2').replace(/m\s*([1567])\s*([acg])\b/ig,'m$1$2');
@@ -207,7 +277,7 @@ function planQuestion(q,ctx,targets,explicit,fromRank=false,pairReference=false)
   const hints=modHints(q);
   const pair=targets.length===2;
   let route='';
-  const fx=/功能|什么用|干[什甚]么|做什么|作用|介绍|解释.*基因|干嘛|通俗|做啥|负责|干啥|一句话|简单|白话|详细|好懂|举例|再讲|解释一下|讲讲|翻译|机制|表达什么|编码什么|function|what does/i.test(q);
+  const fx=/功能|什么用|干[什甚]么|做什么|作用|介绍|解释.*基因|干嘛|通俗|做啥|负责|干啥|一句话|简单|白话|详细|好懂|举例|再讲|解释一下|讲讲|翻译|机制|表达什么|编码什么|function|what does|讲短|更短|简短|展开说|展开讲|说人话|再短|再具体|简明|细说|讲细/i.test(q);
   const counts=/位点|最多|最少|更多|哪个多|哪个少|多少|几种|几类|数量|几[个条]|排行|占比|比例|修饰|编辑|modifications?|sites?|how many/i.test(q)||hints.length>0;
   const rankRequest=/哪(?:一个|一条|个|条|些)(?:RNA\s*)?转录本|几条转录本|多少[条个]?(?:转录本|种转录本)|转录本数|有几种转录本|how many transcripts|转录本.{0,16}(?:排行|排名|位点最多|位点最少)|(?:最多|最少).{0,10}转录本|排名|排行|前\s*(?:\d+|[一二两三四五六七八九十几])\s*(?:条|名|个)?(?:转录本)?/i.test(q);
   const matrixFollowup=ctx.route==='matrix'&&/^(?:那|再|改成|改为|看|比较|按|只看)?\s*(?:占比|比例|百分比|数量|位点数|记录数|(?:算上|包含|排除|去掉|不含)\s*(?:RNA\s*)?编辑)\s*(?:后|比较)?(?:呢|吗|看看)?[？?。!！]?$/i.test(q);
@@ -223,7 +293,7 @@ function planQuestion(q,ctx,targets,explicit,fromRank=false,pairReference=false)
   else if(fx&&counts)route='both';
   else if(counts)route='sites';
   else if(!fx&&pair&&ctx.route==='sites'&&/比|差距|更高|更多|有何不同/.test(q))route='sites';
-  else if(fx||/是什么|有何不同|相同点/.test(q)||pair&&/比较|对比|区别|差别|一样|共同/.test(q))route='function';
+  else if(fx||/是什么|有何不同|相同点|参与什么|为什么重要|有什么关系|有何关系|和.{1,15}有关|发挥什么|正常长度|标准解读/.test(q)||pair&&/比较|对比|区别|差别|一样|共同/.test(q))route='function';
   else if((explicit||/它呢|那呢|还有呢|换一个说法|再说说|再来一次|继续/.test(q))&&ctx.route)route=ctx.route;
   else if(pairReference)route='sites';
   else if(explicit&&q.length<55)route='function';
@@ -346,13 +416,28 @@ function evidenceHTML(targets,rankings=[],calculation=''){
   }
   return `<details class="evidence"><summary>查看依据与原文</summary>${calculation?'<p class="calculation">'+esc(calculation)+'</p>':''}${sections.join('')}</details>`;
 }
-function annotatedFacts(g,q){
-  const enriched=/详细|具体|机制|过程|原文|翻译|关系|怎么|如何/.test(q)||g.synced;
-  const excerpt=summaryOf(g),limit=enriched?1450:g.zh?0:950;
-  const ref=excerpt.length<=limit?excerpt:excerpt.slice(0,limit).replace(/\.[^.]*$/,'.');
-  return [g.zh,ref].filter(Boolean).join('\n');
+function answerDepth(q){
+  if(/简单|一句话|简短|概括|通俗|白话|好懂|更短|讲短|说人话|再短|简明/.test(q))return 'brief';
+  if(/详细|具体|机制|过程|原文|翻译|关系|怎么|如何|展开说|展开讲|细说|讲细/.test(q))return 'detail';
+  if(/标准|正常长度/.test(q))return 'standard';
+  return isLocal&&!apiKey?explanationDepth:'standard';
 }
-function verifyExplanation(raw,targets,materials){
+function annotatedFacts(g,q){
+  const depth=answerDepth(q),excerpt=summaryOf(g);
+  const limit=depth==='detail'||g.synced?1450:g.zh?0:depth==='brief'?520:950;
+  if(!limit)return g.zh;
+  // Keep whole sentences and prefer functional statements over clinical or historical notes.
+  const sentences=excerpt.split(/(?<=[.!?])\s+/);
+  const functional=sentences.map(s=>s.trim()).filter(s=>s&&!/\b(?:mutations?|patients?|cancers?|carcinoma|disorders?|disease|syndrome|therap\w*)\b/i.test(s));
+  const selected=[];
+  for(const s of functional){
+    if(selected.join(' ').length+s.length>limit)continue;
+    selected.push(s);
+    if(depth==='brief'&&selected.length===2)break;
+  }
+  return [g.zh,selected.join(' ')||(!g.zh&&excerpt.length<=limit?excerpt:'')].filter(Boolean).join('\n');
+}
+function verifyExplanation(raw,targets,materials,excerpts=[]){
   let txt=raw.replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/\*\*|^#{1,4}\s*/gm,'').trim();
   const repeated=txt.match(/\n\s*基因符号\s*[:：]\s*(.+?)\s*$/);
   if(repeated){
@@ -374,12 +459,35 @@ function verifyExplanation(raw,targets,materials){
   if(terms.some(w=>!anchors.has(w.toUpperCase())))return '';
   if(/单链/.test(txt)&&!/单链|SINGLE.STRAND/.test(source))return '';
   if(/双链/.test(txt)&&!/双链|DOUBLE.STRAND/.test(source))return '';
+  if(/治疗|患病|致癌|发病风险|药物|乳腺癌|卵巢癌|临床诊断|个体风险/.test(txt))return '';
+  if(/囊泡/.test(txt)&&!/囊泡|VESIC[LU]/.test(source))return '';
+  if(/不写成|只输出|保留(?:英文|基因符号)|(?:只用|根据)(?:所附|以下)注释|按照要求|不要添加|请用|不复述/.test(txt))return '';
+  if(/(?:翻译成|编码|产生)\s*(?:一种|一条)?\s*(?:长链)?非编码\s*RNA/.test(txt)&&targets.every(t=>t.gene.kind==='protein-coding'))return '';
+  if(/(?<!非)编码[^，。；、\n]{0,10}(?:蛋白质?|酶|受体)/.test(txt)&&targets.every(t=>t.gene.kind==='ncRNA'))return '';
+  if(/非编码\s*RNA/.test(txt)&&!/非编码|NON[- ]?CODING|NCRNA/.test(source))return '';
+  if(/(?:共|有|含|占)\s*[0-9一二三四五六七八九十]+\s*(?:条|个|类|种|%)/.test(txt))return '';
+  if(targets.length===2&&excerpts.length===2){
+    // A shared claim must have support in both annotations, not just one.
+    const checks=[[/抑癌|肿瘤抑制/,/抑癌|肿瘤抑制|tumou?r suppress/i],[/同源重组/,/同源重组|homologous recombination/i],[/双链/,/双链|double.strand/i],[/凋亡/,/凋亡|apopto/i]];
+    for(const sentence of txt.split(/[。！？\n]/)){
+      if(!/(?:都|均|共同|两者|二者)/.test(sentence))continue;
+      if(checks.some(([claim,fact])=>claim.test(sentence)&&excerpts.some(s=>!fact.test(s))))return '';
+    }
+  }
   if(targets.length>1&&targets.some(t=>!txt.toUpperCase().includes(t.gene.symbol.toUpperCase())))return '';
   if(!/[。！？.!?]$/.test(txt))return '';
   return txt.replace(/^两份材料均支持/,'').replace(/[ \t]+\n/g,'\n').replace(/([一-龥])([A-Za-z0-9])/g,'$1 $2').replace(/([A-Za-z0-9])([一-龥])/g,'$1 $2').replace(/；/g,'。');
 }
+function oneSentence(text,targets){
+  const sentences=text.split(/(?<=[。！？])\s*/).filter(Boolean);
+  if(targets.length===1)return sentences[0]||'';
+  const selected=targets.map(({gene:g})=>sentences.find(s=>s.toUpperCase().includes(g.symbol.toUpperCase())));
+  if(selected.some(s=>!s))return '';
+  return [...new Set(selected)].map(s=>s.replace(/[。！？]$/,'')).join('，')+'。';
+}
 function functionQuestion(q,targets){
-  const style=/通俗|简单|白话|一句话|概括/.test(q)?'用一句通俗的话':/详细|具体/.test(q)?'详细':'';
+  const depth=answerDepth(q);
+  const style=depth==='brief'?'用一句话通俗':depth==='detail'?'详细':'';
   const symbols=[...new Set(targets.map(t=>t.gene.symbol))];
   return style+(symbols.length===1?'解释 '+symbols[0]+' 的主要功能。':'对比 '+symbols.join(' 和 ')+' 的主要功能。');
 }
@@ -387,23 +495,30 @@ async function explain(q,targets,ctx,job){
   const unique=targets.filter((t,i)=>targets.findIndex(x=>x.gene.id===t.gene.id)===i);
   const texts=unique.map(({gene:g})=>annotatedFacts(g,q));
   const original=unique.map(({gene:g},i)=>{
-    const source=g.zh||texts[i]||'暂无可用的功能摘要。可在基因详情中尝试同步注释。';
+    const source=g.zh||summaryOf(g)||'暂无可用的功能摘要。可在基因详情中尝试同步注释。';
     return source.startsWith(g.symbol)?source:g.symbol+' · '+source;
   }).join('\n');
   if(!texts.every(Boolean)||(!apiKey&&!hasLocal)||job.controller.signal.aborted)return {text:original,tag:'数据库原文'};
   const materials=unique.map(({gene:g},i)=>g.symbol+' · '+texts[i]).join('\n\n');
-  const simple=/简单|一句话|简短|概括|通俗|大白话|好懂/.test(q);
-  let task=simple?'用一句简短的白话解释，保留基因符号。':'用两三句中文说清主要功能、作用过程和结果，缺少的信息省略。';
-  if(unique.length===2)task=simple?'用一个中文句子概括两者的主要作用，须同时写出两个基因符号。':'先用一句话概括两份材料支持的共同点，再各用一句说明侧重点。写出两个基因符号，不推断哪个基因不具备某种功能。';
-  const follow=/再|换个|刚才|简短|详细一点/.test(q)&&ctx.lastQuestion?'上一问：'+ctx.lastQuestion.slice(0,140)+'\n':'';
-  const prompt=`请把下面的数据库注释讲给学生。${task}区分基因和蛋白质，主语是基因时用“编码”或“参与”。只用材料中的事实，不补充数字、疾病和治疗信息。只输出答案，不复述提问，不用 Markdown。\n${follow}本次问题：${q}\n注释：\n${materials}`;
+  const depth=answerDepth(q),pair=unique.length===2;
+  const task=depth==='brief'?(pair?'用一句话概括两者的主要作用，同时写出两个基因符号。':'只用一句话概括核心功能，约 35 字。省略次要细节。'):
+    pair?'分别用一句话介绍每个基因的功能，写出对应符号。只在两份资料明确支持时说明共同点，不把甲的作用分配给乙。':
+    depth==='detail'?'用三到四句话依次解释主要功能、作用过程和细胞层面的结果，未提及的环节省略。':'用两句简洁中文，先说主要功能，再解释对细胞的作用。';
+  const noncoding=unique.filter(t=>t.gene.kind==='ncRNA').map(t=>t.gene.symbol);
+  const constraints=[
+    noncoding.length?noncoding.join('、')+' 的产物是非编码 RNA。':'区分基因和蛋白，基因编码蛋白。',
+    /paraspeckle/i.test(materials)?'术语对应：paraspeckle sub-organelles 译为核内的 paraspeckle 结构。':'',
+    /may |might |thought to /i.test(materials)?'对推测性作用保留“可能”。':''
+  ].filter(Boolean).join('');
+  const prompt=`根据注释为学生解读基因功能。${task}保留基因符号。${constraints}不要添加推测、疾病、治疗、数字或引用。只输出简体中文答案，不复述问题。\n问题：${q}\n注释：\n${materials}`;
   try{
     const result=await model(prompt,false,job.controller.signal);
-    const verified=verifyExplanation(result.text,unique,materials);
+    let verified=verifyExplanation(result.text,unique,materials,texts);
+    if(verified&&depth==='brief')verified=oneSentence(verified,unique);
     if(!verified)return {text:original,tag:'模型回答未通过核对，已显示数据库原文'};
-    const label=result.label+(result.fallback?'（增强模型加载失败，已切回轻量版）':'');
-    return {text:unique.length===1&&!verified.toUpperCase().includes(unique[0].gene.symbol.toUpperCase())?unique[0].gene.symbol+' · '+verified:verified,tag:label+' 解读'};
-  }catch(e){return {text:original,tag:job.controller.signal.aborted?'数据库原文':'模型暂不可用，已显示数据库原文'}}
+    const label=result.label+' 解读 · '+depthLabels[depth]+(result.fallback?' · 已回退到轻量版':'')+(result.cached?' · 本机缓存':'');
+    return {text:unique.length===1&&!verified.toUpperCase().includes(unique[0].gene.symbol.toUpperCase())?unique[0].gene.symbol+' · '+verified:verified,tag:label};
+  }catch(e){return {text:original,tag:job.controller.signal.aborted?'数据库原文':/处理另一个问题/.test(e.message)?'本地模型忙，已显示数据库原文':'模型暂不可用，已显示数据库原文'}}
 }
 
 
@@ -474,9 +589,10 @@ async function ask(question){
   send.disabled=true;form.q.value='';
   feed.insertAdjacentHTML('beforeend',user+'<div class="message answer">正在核对数据库记录…</div>');
   const box=feed.lastElementChild;
+  let stopWatching;
   const slow=setTimeout(()=>{
     const status=box.isConnected&&box.querySelector('.waiting span');
-    if(status)status.textContent=apiKey?'正在等待在线模型回答…':'千问正在解读注释，首次加载可能需要几十秒…';
+    if(status&&apiKey)status.textContent='正在等待在线模型回答…';
   },8000);
   feed.scrollTop=feed.scrollHeight;
   try{
@@ -512,6 +628,7 @@ async function ask(question){
       const status=label+'正在解读 '+targets.map(t=>t.gene.symbol).join('、')+' 的注释…';
       box.innerHTML=esc(parts.join('\n\n'))+`<div class="waiting"><i class="spinner"></i><span>${esc(status)}</span><button class="tiny-link" type="button" data-action="originalOnly">直接看原文</button></div>`;
       feed.scrollTop=feed.scrollHeight;
+      stopWatching=watchModel(box,job);
       const result=await explain(route==='both'?functionQuestion(q,targets):q,targets,ctx,job);
       if(job.abandoned)return;
       const scope=targets.some(t=>t.profile?.acc.startsWith('ENST'))?'本库收录的是基因功能，无法据此判定单条转录本的特有功能。\n':'';
@@ -549,7 +666,7 @@ async function ask(question){
   }catch(e){box.textContent=e.message}
   finally{
     if(ctx.pending===job)delete ctx.pending;
-    clearTimeout(slow);send.disabled=false;
+    stopWatching?.();clearTimeout(slow);send.disabled=false;
     if(box.isConnected&&box.offsetHeight>feed.clientHeight)box.scrollIntoView({block:'start'});
     else feed.scrollTop=feed.scrollHeight;
     if(form.isConnected&&$('panel').open)form.q.focus({preventScroll:true});

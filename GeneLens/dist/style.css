@@ -230,6 +230,19 @@ dialog #toast{position:absolute;bottom:8px}
 .model-option:has(:disabled){background:#f7f8fb;color:var(--muted);cursor:default}
 .preferences details{border-top:1px solid var(--border);margin-top:18px;padding-top:15px}
 .preferences summary{margin-bottom:9px}
+.engine-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#f1f8f7;color:#116c64;border-radius:10px;padding:10px 14px;font-size:.88rem;font-weight:600;margin-top:12px}
+.engine-bar span:before{content:"";display:inline-block;border-radius:50%;width:8px;height:8px;background:var(--teal);margin-right:8px}
+.engine-bar .tiny-link{font-size:.83rem}
+.preferences .engine-note{font-size:.88rem;color:var(--muted);line-height:1.65;margin:12px 0}
+.depth{border:0;padding:0;margin:16px 0 4px;min-width:0}
+.depth legend{padding:0;font-weight:600;font-size:.92rem;margin-bottom:8px}
+.depth>div{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:#f0f3fa;padding:4px;border-radius:11px}
+.depth label{position:relative;cursor:pointer;text-align:center;color:#616d87}
+.depth input{position:absolute;opacity:0;width:1px;height:1px}
+.depth span{display:block;padding:6px;border-radius:8px}
+.depth input:focus-visible+span{outline:2px solid var(--primary)}
+.depth input:checked+span{color:var(--primary);background:#fff;font-weight:600;box-shadow:0 1px 4px #1c30851a}
+.preferences #localModel .actions{margin-top:14px}
 .chat-title{justify-content:space-between;gap:9px;flex-wrap:wrap}
 #messages{margin:14px -4px;min-height:min(180px,26dvh);max-height:48dvh;overflow:auto;overscroll-behavior:contain;padding:0 5px;scrollbar-width:thin;scroll-padding:6px}
 .message{padding:13px 17px;width:fit-content;max-width:94%;border-radius:14px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}

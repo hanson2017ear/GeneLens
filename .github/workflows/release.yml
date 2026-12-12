@@ -1,0 +1,82 @@
+name: Release GeneLens for Windows
+
+on:
+  push:
+    tags: ['v1.1.0']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-v1.1.0
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'hanson2017ear/GeneLens' && (github.ref == 'refs/tags/v1.1.0' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: v1.1.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/v1.1.0
+          persist-credentials: false
+
+      - name: Check the tagged application and database
+        run: |
+          node resources/check.cjs
+          python3 -B resources/test_runtime.py
+
+      - name: Retrieve the verified model source without extracting executable files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source_zip="$RUNNER_TEMP/previous.zip"
+          for n in 001 002; do
+            gh release download v1.0.0 --pattern "GeneLens-offline-win64.zip.$n" --output -
+          done > "$source_zip"
+          echo "f0946b709b9c52357d629aebdbe44f80737e9833577f4cc707fb38a96ed4c18b  $source_zip" | sha256sum -c -
+
+      - name: Build both Windows packages and check both GGUF hashes
+        run: |
+          python3 -B resources/package_release.py --seed "$RUNNER_TEMP/previous.zip" --release-dir "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP/assets"
+          grep -v '  GeneLens-offline-win64.zip$' SHA256SUMS.txt | sha256sum -c -
+          expected=$(awk '$2 == "GeneLens-offline-win64.zip" {print $1}' SHA256SUMS.txt)
+          actual=$(cat GeneLens-offline-win64.zip.00{1,2} | sha256sum | cut -d' ' -f1)
+          test "$expected" = "$actual"
+
+      - name: Upload to a draft, verify remote assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          [在线查询基因](https://hanson2017ear.github.io/GeneLens/) · [使用说明](https://github.com/hanson2017ear/GeneLens/blob/v1.1.0/README.md)
+
+          本次更新改进了本地 Qwen3 问答和解读体验。已有的两款模型文件可以继续使用。
+
+          **完整离线版**　下载两份 `GeneLens-offline-win64.zip.001`、`GeneLens-offline-win64.zip.002` 和 `Join-GeneLens.cmd`，放在同一文件夹。双击合并脚本，校验通过后完整解压生成的 ZIP，再双击 `一键启动.cmd`。内含 Qwen3 0.6B 和 4B。
+
+          **精简提交版**　下载 `GeneLens-lite-win64.zip`，完整解压后双击 `一键启动.cmd`。数据库可直接使用。要使用 Qwen3，请先运行包内的模型下载脚本，或将已有模型文件放入 `runtime`。
+
+          两版均适用 Windows 64 位，含课堂演示、二维码和示例报告。`SHA256SUMS.txt` 列出各附件和合并后 ZIP 的校验值。
+          NOTES
+          if state=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$state" != true ]]; then
+              echo 'Release already published. No changes made.'
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --title "GeneLens $TAG · Windows 本地问答" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP/assets/"* --clobber
+          gh api "repos/$GITHUB_REPOSITORY/releases" | jq -r --arg tag "$TAG" \
+            '.[] | select(.tag_name == $tag and .draft) | .assets[] | [(.digest | ltrimstr("sha256:")), .name] | join("  ")' \
+            | sort > "$RUNNER_TEMP/github.sha256"
+          (cd "$RUNNER_TEMP/assets" && sha256sum *) | sort | diff - "$RUNNER_TEMP/github.sha256"
+          gh release edit "$TAG" --draft=false --latest

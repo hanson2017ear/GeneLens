@@ -122,10 +122,12 @@ const run=code=>vm.runInContext(code,ctx);
   assert.match(els.items.innerHTML,/BRCA1/);
   els.chatAsk={q:{},querySelector:()=>button,context:run('({targets:[{gene,profile}],turns:[]})')};els.messages=feed;
   if(process.argv.includes('--local')){
-    ctx.status=await (await fetch('http://127.0.0.1:8765/api/status')).json();
-    run("setModelStatus(status);const send=post;post=(url,...args)=>send('http://127.0.0.1:8765'+url,...args)");
+    ctx.server=process.env.GENELENS_TEST_URL||'http://127.0.0.1:8765';
+    assert.match(ctx.server,/^http:\/\/127\.0\.0\.1:\d+$/);
+    ctx.status=await (await fetch(ctx.server+'/api/status')).json();
+    run("setModelStatus(status);const send=post;post=(url,...args)=>send(server+url,...args)");
     run(process.argv.includes('--plus')?"modelMode='plus'":"modelMode='lite'");
-    if(process.argv.includes('--trace'))run("const verify=verifyExplanation;verifyExplanation=(raw,...args)=>{const value=verify(raw,...args);if(!value)console.log('Rejected test response:',raw);return value}");
+    if(process.argv.includes('--trace'))run("const verify=verifyExplanation;verifyExplanation=(raw,...args)=>{const value=verify(raw,...args);if(!value&&args.length>=3)console.log('Rejected model response:',raw);return value}");
   }
   async function query(q,expected){
     box.innerHTML=box.textContent='';
@@ -159,6 +161,21 @@ const run=code=>vm.runInContext(code,ctx);
     return result;
   }
   const initialChat=els.chatAsk.context;
+  assert.equal(run("answerDepth(normalizeQuestion('請再詳細說明'))"),'detail');
+  assert.equal(run("answerDepth(normalizeQuestion('再講短一點'))"),'brief');
+  assert.equal(run("explanationDepth='detail';answerDepth('基因功能')"),'detail');
+  assert.equal(run("answerDepth('用一句话说明')"),'brief');
+  run("explanationDepth='standard'");
+  assert.equal(run("engineState({phase:'loading',mode:'lite',models:{lite:'Qwen3 0.6B'}})"),'正在加载 Qwen3 0.6B');
+  assert.match(run("engineState({phase:'generating',mode:'plus',models:{plus:'Qwen3 4B'}})"),/4B 正在生成/);
+  assert.equal(run("engineState({phase:'idle',models:{}})"),'按需加载');
+  assert.equal(run("verifyExplanation('MALAT1 编码一种蛋白。',[pairLookup('MALAT1')],'MALAT1 产生长链非编码 RNA。')"),'');
+  assert.equal(run("verifyExplanation('NEAT1 在细胞核中形成囊泡。',[pairLookup('NEAT1')],'NEAT1 nucleus paraspeckle')"),'');
+  assert.equal(run("verifyExplanation('只输出简体中文。',[{gene}],gene.zh)"),'');
+  assert.equal(run("verifyExplanation('BRCA1 和 BRCA2 均参与同源重组。',[pairLookup('BRCA1'),pairLookup('BRCA2')],'BRCA1 BRCA2',['DNA 修复','同源重组'])"),'');
+  assert.equal(run("oneSentence('BRCA1 参与修复。BRCA2 参与同源重组。',[pairLookup('BRCA1'),pairLookup('BRCA2')])"),'BRCA1 参与修复，BRCA2 参与同源重组。');
+  assert.equal(run("oneSentence('TP53 编码 p53。下一句。',[{gene}])"),'TP53 编码 p53。');
+  assert(!/mutations? |cancer/i.test(run("annotatedFacts(find('BRAF')[0],'详细介绍')")));
   els.chatAsk.context=run('({targets:dual.targets,turns:[],pairFilter:true,pairShare:true,lastPair:dual.targets})');
   await query('A 组呢？',['TP53','54 条']);
   await query('B 组呢？',['BRCA1','236 条']);

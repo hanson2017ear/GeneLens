@@ -12,6 +12,9 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections import OrderedDict
+from hashlib import sha256
+from http.client import HTTPException
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -29,12 +32,22 @@ process = None
 endpoint = ''
 active_mode = ''
 idle_timer = None
+# Inference and resource changes hold model_lock. Status reads a single tuple
+# without waiting for a model to load or produce an answer.
+operation = ('idle','')
+answer_cache = OrderedDict()
+CACHE_LIMIT = 24
+IDLE_SECONDS = 120
+REQUEST_SECONDS = 110  # Leave time for cleanup before the UI's 125 s timeout.
 CHANGES = ROOT / '个人更新.sqlite'
 # Loopback calls never go through system proxies.
 local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def stop_model():
-    global process,active_mode
+    global process,active_mode,idle_timer
+    if idle_timer:
+        idle_timer.cancel()
+        idle_timer = None
     if process and process.poll() is None:
         process.terminate()
         try:
@@ -50,6 +63,19 @@ def idle_stop():
     with model_lock:
         if threading.current_thread() is idle_timer:
             stop_model()
+
+class ModelBusy(Exception):
+    pass
+
+def release_model():
+    if not model_lock.acquire(blocking=False):
+        raise ModelBusy('模型正在处理问题，请等回答完成后再释放。')
+    try:
+        stop_model()
+        answer_cache.clear()
+        return {'ok':True,**model_status()}
+    finally:
+        model_lock.release()
 
 def memory_mb():
     if os.name=='nt':
@@ -69,12 +95,15 @@ def model_status():
                 installed[mode] = label
     free,commit = memory_mb()
     running = process
-    warm = running is not None and running.poll() is None and active_mode=='plus'
+    loaded = active_mode if running is not None and running.poll() is None else ''
+    warm = loaded=='plus'
     use_plus = 'plus' in installed and ((warm and free>=450 or free>=3000) and commit>=700 or 'lite' not in installed)
     recommended = 'plus' if use_plus else 'lite' if 'lite' in installed else ''
-    return {'model':bool(installed),'models':installed,'recommended':recommended}
+    phase,mode = operation
+    return {'model':bool(installed),'models':installed,'recommended':recommended,
+            'loaded':loaded,'phase':phase,'mode':mode}
 
-def model_url(mode):
+def model_url(mode,deadline):
     global process, endpoint, active_mode
     if active_mode==mode and process and process.poll() is None:
         return endpoint
@@ -90,22 +119,59 @@ def model_url(mode):
         '-b','256','-ub','128','--cache-ram','0',
         '--reasoning', 'off', '--no-webui', '--offline', '--no-mmproj', '--no-warmup'
     ], cwd=RUNTIME, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-       stderr=subprocess.DEVNULL)
-    for _ in range(200):
+       stderr=subprocess.DEVNULL, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    ready_by = min(deadline,time.monotonic()+40)
+    while (remaining := ready_by-time.monotonic())>0:
         if process.poll() is not None:
             raise ValueError('本地模型未能加载，请检查运行文件和可用内存。')
         try:
-            with local.open(endpoint+'/health',timeout=1) as ready:
+            with local.open(endpoint+'/health',timeout=min(1,remaining)) as ready:
                 if ready.status == 200:
                     active_mode = mode
                     return endpoint
-        except OSError:
-            time.sleep(.2)
+        except (OSError,HTTPException):
+            pass
+        time.sleep(.2)
     stop_model()
     raise ValueError('模型启动超时，请稍后重试。')
 
+def complete(mode,payload,preference,requested,deadline):
+    global operation,idle_timer
+    data = json.dumps({**payload,'model':MODELS[mode][2]},ensure_ascii=False).encode()
+    # Hash the complete generation request (materials, system prompt, grammar
+    # and sampling parameters). Do not retain prompt text or persist responses.
+    key = (preference,requested,mode,sha256(data).digest())
+    if key in answer_cache:
+        answer_cache.move_to_end(key)
+        return answer_cache[key],True
+    if time.monotonic()>=deadline:
+        raise TimeoutError('本地模型回答超时。')
+    if idle_timer:
+        idle_timer.cancel()
+        idle_timer = None
+    operation = ('loading',mode)
+    url = model_url(mode,deadline)
+    operation = ('generating',mode)
+    remaining = deadline-time.monotonic()
+    if remaining<=0:
+        raise TimeoutError('本地模型回答超时。')
+    req = urllib.request.Request(url+'/v1/chat/completions',data=data,
+                                 headers={'Content-Type':'application/json'})
+    with local.open(req,timeout=min(75,remaining)) as response:
+        choice = json.load(response)['choices'][0]
+    msg = choice['message']['content']
+    if not isinstance(msg,str) or not msg.strip() or choice.get('finish_reason')=='length':
+        raise ValueError('模型未返回完整内容。')
+    idle_timer = threading.Timer(IDLE_SECONDS,idle_stop)
+    idle_timer.daemon = True
+    idle_timer.start()
+    answer_cache[key] = msg.strip()
+    if len(answer_cache)>CACHE_LIMIT:
+        answer_cache.popitem(last=False)
+    return answer_cache[key],False
+
 def infer(query):
-    global idle_timer
+    global operation
     text = query.get('prompt')
     if not isinstance(text,str) or not 1 <= len(text) <= 5000:
         raise ValueError('问题或材料长度不合适。')
@@ -117,36 +183,29 @@ def infer(query):
                   {'role':'user','content':text}])
     if query.get('route'):
         payload.update(grammar='root ::= "function" | "sites" | "both" | "source" | "scope" | "other"',max_tokens=10)
-    with model_lock:
+    deadline = time.monotonic()+REQUEST_SECONDS
+    if not model_lock.acquire(timeout=5):
+        raise ModelBusy('模型正在处理另一个问题，请稍后再试。')
+    try:
         status = model_status()
         mode = status['recommended'] if preference=='auto' else preference
         if mode not in status['models']:
             raise ValueError('未找到所选模型，请先下载或切换到自动模式。')
-        if idle_timer:
-            idle_timer.cancel()
-        try:
-            options = [mode]
-            if mode=='plus' and 'lite' in status['models']:
-                options.append('lite')
-            for current in options:
-                try:
-                    payload['model'] = MODELS[current][2]
-                    req = urllib.request.Request(model_url(current)+'/v1/chat/completions',
-                        data=json.dumps(payload).encode(),headers={'Content-Type':'application/json'})
-                    with local.open(req,timeout=75) as response:
-                        choice = json.load(response)['choices'][0]
-                    msg = (choice['message']['content'] or '').strip()
-                    if not msg or choice.get('finish_reason')=='length':
-                        raise ValueError('模型未返回完整内容。')
-                    return {'text':msg,'mode':current,'label':MODELS[current][0],'fallback':current!=mode}
-                except (OSError,ValueError,IndexError,KeyError):
-                    stop_model()
-                    if current==options[-1]:
-                        raise
-        finally:
-            idle_timer = threading.Timer(120,idle_stop)
-            idle_timer.daemon = True
-            idle_timer.start()
+        options = [mode]
+        if mode=='plus' and 'lite' in status['models']:
+            options.append('lite')
+        for current in options:
+            try:
+                msg,cached = complete(current,payload,preference,mode,deadline)
+                return {'text':msg,'mode':current,'label':MODELS[current][0],
+                        'fallback':current!=mode,'cached':cached}
+            except (OSError,HTTPException,ValueError,IndexError,KeyError,TypeError):
+                stop_model()
+                if current==options[-1] or time.monotonic()>=deadline:
+                    raise
+    finally:
+        operation = ('idle','')
+        model_lock.release()
 
 def refresh(gene_id):
     if not re.fullmatch(r'[1-9]\d{0,11}',str(gene_id)):
@@ -208,6 +267,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(403)
         if self.path=='/api/status':
             return self.json_out({'app':'GeneLens',**model_status(),'edits':saved()})
+        if self.path=='/api/model/status':
+            return self.json_out(model_status())
         if urllib.parse.urlsplit(self.path).path not in ('/','/index.html','/app.js','/assistant.js','/compare.js','/report.js','/style.css','/genes.gz','/helix.png','/sql-wasm.js','/sql-wasm.wasm','/logo.svg','/LICENSE'):
             return self.send_error(404)
         super().do_GET()
@@ -225,16 +286,20 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError('无效的请求。')
             if self.path=='/api/model':
                 return self.json_out(infer(query))
+            if self.path=='/api/model/stop':
+                return self.json_out(release_model())
             if self.path=='/api/gene':
                 return self.json_out(refresh(query.get('id')))
             if self.path=='/api/change':
                 return self.json_out(change(query))
             self.send_error(404)
+        except ModelBusy as exc:
+            self.json_out({'error':str(exc)},409)
         except ValueError as exc:
             self.json_out({'error':str(exc)[:150]},400)
         except sqlite3.Error:
             self.json_out({'error':'未能保存到个人更新库，请检查文件夹的写入权限。'},500)
-        except (OSError,IndexError,KeyError,TypeError):
+        except (OSError,HTTPException,IndexError,KeyError,TypeError):
             msg = '暂时无法连接 MyGene.info，已保留原记录。' if self.path=='/api/gene' else '本地模型暂时不可用，请稍后重试。'
             self.json_out({'error':msg},502)
 
