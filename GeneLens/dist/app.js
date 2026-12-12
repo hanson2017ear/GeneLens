@@ -206,8 +206,14 @@ function choose(q,fromLink=false){
   $('term').value=q;
   $('suggest').hidden=true;
   document.title='选择查询记录 | GeneLens';
-  const opts=hits.length?hits:suggestions(q);
-  $('result').innerHTML=`<div class="empty">${icon('search')}<h2>${hits.length?'有多个匹配的基因':'没有找到完全匹配的记录'}</h2><p>${opts.length?'请根据名称和 Gene ID 选择一条记录。':'请检查人类基因符号或编号。也可以试试 TP53、7157 或 P53。'}</p>${opts.map(g=>`<button class="outline" data-pick="${g.id}">${esc(g.symbol)} · ${g.id} · ${esc(g.name)}</button>`).join(' ')}<div><button class="tiny-link" data-action="back">返回 ${esc(gene.symbol)}</button></div></div>`;
+  // An unmatched version can offer a choice, but may never supply another version's counts.
+  const stem=!hits.length&&/^(ENST\d{11})\.\d+$/i.exec(q)?.[1];
+  const opts=hits.length?hits:stem?find(stem):suggestions(q);
+  const hint=stem&&opts.length?`本库未收录 ${esc(q)}。同一转录本的不同版本可能有差异，可选择下方已收录的版本单独查看。`:
+    opts.length?'请根据名称和 Gene ID 选择一条记录。':'请检查人类基因符号或编号。也可以试试 TP53、7157 或 P53。';
+  $('result').innerHTML=`<div class="empty">${icon('search')}<h2>${hits.length?'有多个匹配的基因':'没有找到完全匹配的记录'}</h2>
+    <p>${hint}</p>${opts.map(g=>`<button class="outline" data-pick="${g.id}" data-acc="${esc(g.acc||'')}">${esc(g.symbol)} · ${g.acc?esc(g.acc):g.id+' · '+esc(g.name)}</button>`).join(' ')}
+    <div><button class="tiny-link" data-action="back">返回 ${esc(gene.symbol)}</button></div></div>`;
 }
 function chart({groups,total}){
   if(!total)return '<div class="no-chart"><p>暂未收录修饰位点</p><span class="note">未匹配到位点记录，无法判断 RNA 是否存在修饰。</span></div>';
@@ -248,7 +254,7 @@ function render(){
       <div class="heading scope-heading"><h2>${icon('pie')}RNA 修饰分布</h2>${profiles.length?scope:''}</div>
       ${chart(stats)}
       ${profile?`<div class="scope-line"><span>${profile.editing?'含 RNA 编辑 '+fmt(profile.editing)+' 条':'当前记录未含 RNA 编辑'}</span>${profiles.length>1?`<button class="tiny-link" data-action="compare">比较 ${profiles.length-1} 条转录本</button>`:''}</div>`:''}
-      <div class="foot"><div class="source-links">${modOrigin(profile)}${isTranscript(profile)?link(ensemblURL(g,profile),'Ensembl 转录本'):profile&&!profile.source?link(refs.paper,'来源论文'):''}</div><button class="plain" data-action="evidence">${icon('list')}位点明细</button></div>
+      <div class="foot"><div class="source-links">${modOrigin(profile)}${isTranscript(profile)?link(ensemblURL(g,profile),'Ensembl 转录本（当前版）'):profile&&!profile.source?link(refs.paper,'来源论文'):''}</div><button class="plain" data-action="evidence">${icon('list')}位点明细</button></div>
     </article>
     </div>
     <section class="card assistant">
@@ -302,6 +308,7 @@ function evidence(){
     <p class="note">统计沿用 RMBase 分类，包含 RNA 编辑。“其他”合并了多种修饰。总数为各类记录之和，不代表单个 RNA 分子上同时存在的修饰数。</p>
     ${ids?`<details><summary>查看 RMBase 原始位点编号</summary>${groups.map(x=>`<h4>${x.label}（${x.count}）</h4><div class="idlist">${ids[x.idx].map(n=>x.prefix+'_site_'+n).join('　')}</div>`).join('')}</details>`:''}
     <div class="note">${profile?.source?'个人更新':'数据来源'}　${modOrigin(profile,true)}</div>
+    ${isTranscript(profile)?`<p class="note">本页使用 ${esc(profile.acc)}。Ensembl 链接指向官网当前版本，核对统计时请按完整版本号查阅来源数据表。</p>`:''}
     <div class="source-links">${ensemblURL(gene,profile)?link(ensemblURL(gene,profile),isTranscript(profile)?'Ensembl 转录本':'Ensembl 基因'):''}${profile&&!profile.source?link(modFile(profile),'下载对应数据表（GZ）')+link(refs.paper,'RMBase 论文'):''}</div>
     <div class="actions">${profile?undoButton('m:'+profile.acc):''}<button class="outline" data-action="csv">${icon('download')}导出结果</button>${profile?`<button class="primary" data-action="edit">${icon('edit')}更新位点数</button>`:''}</div></div>`);
 }
@@ -436,7 +443,7 @@ function renderSources(){
     ['NCBI Gene','基因信息','人类基因的标准符号、别名、Gene ID、染色体位置和 Ensembl 编号。',[[refs.gene,'数据说明'],[refs.geneFile,'下载人类基因表（GZ）']]],
     ['NCBI RefSeq','功能注释','英文功能摘要来自 UCSC hg38 的 ncbiRefSeqLink 表，按 Gene ID 匹配。中文概述由本项目整理。',[[refs.refseq,'UCSC 注释说明'],[refs.refseqFile,'下载注释表（GZ）']]],
     ['RMBase v3.0','RNA 修饰','使用 modGene 人类 hg38 数据。基因汇总选 Gene Case，单条转录本选 Transcript Case。',[[refs.modGene,'查询 modGene'],[RM,'字段说明'],[refs.geneMods,'下载基因表（GZ）'],[refs.txMods,'下载转录本表（GZ）']]],
-    ['Ensembl','编号核对','结果中的 ENSG 和 ENST 链接分别打开基因和转录本。官网可能已更新，核对本库记录时请保留版本号。',[[refs.ensembl,'人类基因组']]],
+    ['Ensembl','编号核对','结果中的 ENSG 和 ENST 链接分别打开基因和转录本。官网可能已更新，核对本库记录时请保留版本号。',[[refs.ensembl,'人类基因组'],['https://www.ensembl.org/info/genome/stable_ids/index.html','编号与版本说明']]],
     ['MyGene.info','联网更新','手动更新成功后，基因详情显示对应的返回记录和同步日期。',[[refs.sync,'注释服务说明']]]
   ];
   $('sources').innerHTML=`<div class="libtitle row"><h1>数据来源</h1><a href="#search" class="tiny-link">${icon('search')}查询基因</a></div>
@@ -444,7 +451,7 @@ function renderSources(){
     <div class="card source-catalog">${catalog.map(([name,topic,desc,links])=>`<div class="source-item"><div><h2>${name}</h2><span>${topic}</span></div><div><p>${desc}</p><div class="source-links">${links.map(([url,label])=>link(url,label)).join('')}</div></div></div>`).join('')}</div>
     <div class="card source-paper">${icon('book')}<div><h2>RMBase 数据库论文</h2>
       <p>${link(refs.paper,'RMBase v3.0: decode the landscape, mechanisms and functions of RNA modifications')}</p>
-      <div class="note">Nucleic Acids Research, 2024, 52(D1), D273–D284. DOI 10.1093/nar/gkad1070　·　PMID 37956310</div></div></div>
+      <div class="note">Nucleic Acids Research, 2024, 52(D1), D273–D284. ${link('https://doi.org/10.1093/nar/gkad1070','DOI 10.1093/nar/gkad1070')}　·　PMID 37956310</div></div></div>
     <details class="card source-method"><summary>统计方法与使用说明</summary><div class="article"><h3>本库收录了什么</h3>
     <p>人类参考基因组 GRCh38（hg38）。基线数据包含 65,881 条基因记录，15,053 条有 RefSeq 功能摘要。21,389 个基因和 147,419 条转录本匹配到修饰记录。</p>
     <h3>基因功能</h3>

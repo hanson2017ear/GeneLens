@@ -3,6 +3,21 @@ GeneLens　人类基因功能与 RNA 修饰查询
 
 一、打开网页
 
+在线查询　https://hanson2017ear.github.io/GeneLens/
+无需登录或安装。首次打开需加载约 12 MB，可以先输入基因名、编号或问题。
+手机可扫描 resources/GeneLens-QR.png。点击概览中的统计数字可直接跳到 RNA 修饰分布。
+点击“分享”可复制当前基因、转录本或两组对比的链接。个人更新和收藏仅保存在当前浏览器。
+
+基因汇总　https://hanson2017ear.github.io/GeneLens/#search?q=TP53
+单条转录本　https://hanson2017ear.github.io/GeneLens/#search?q=ENST00000269305.8
+双基因对比　https://hanson2017ear.github.io/GeneLens/#compare?a=7157&b=672&by=count&edit=1
+数据来源　https://hanson2017ear.github.io/GeneLens/#sources
+
+网页版的查询助手直接检索数据库。需要用 Qwen3 解读功能注释时，请使用 Windows 版。
+下载地址　https://github.com/hanson2017ear/GeneLens/releases
+
+在 Windows 上使用本地版
+
 在 Windows 10 或 11 的 64 位电脑上，将压缩包完整解压到可写文件夹，双击“一键启动.cmd”。
 浏览器会打开 http://127.0.0.1:8765/ 。运行时保留命令窗口，结束时在窗口中按 Ctrl+C。
 推荐使用新版 Edge 或 Chrome。请从启动脚本进入，直接双击 index.html 无法加载本地数据库。
@@ -50,7 +65,8 @@ GeneLens　人类基因功能与 RNA 修饰查询
    m⁵C 3 条和 RNA 编辑 8 条。打开“位点明细”，展开 RMBase 原始位点编号。
 3. 点击“比较 29 条转录本”，选择 ENST00000269305.8。该转录本有 54 条记录，
    分别为 m⁶A 44 条、m¹A 2 条、m⁵C 3 条和 RNA 编辑 5 条。
-4. 在 AI 助手中问“哪种修饰位点最多？” 再问“去掉 RNA 编辑后还有多少？”
+   Ensembl 官网可能显示同一编号的新版本。复核统计时，请在 RMBase 原表中核对完整版本号。
+4. 在助手中问“哪种修饰位点最多？”再问“去掉 RNA 编辑后还有多少？”
    该转录本的两次结果分别是 m⁶A 44 条和剩余 49 条。展开“查看依据与原文”核对统计编号。
    回到基因汇总后问“TP53 和 BRCA1 哪个 m6A 位点更多？”依据基线记录，BRCA1 有 228 条，
    TP53 有 49 条，相差 179 条。再问“BRCA1 和 BRCA2 的功能有什么区别？”演示模型解读。
