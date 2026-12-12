@@ -100,6 +100,7 @@ function sourceList(targets,rankings=[],route='source'){
   const records=route==='transcripts'?rankings.flatMap(r=>r.rows):targets.map(t=>t.profile);
   for(const r of rankings)for(const {p} of r.visible)if(p.source)add(personalURL(p.source),'个人来源 · '+p.acc);
   if(functions&&targets.some(({gene:g})=>g.summary&&!g.synced))add(refs.refseq,'RefSeq');
+  if(functions&&targets.some(({gene:g})=>g.id===332&&!g.synced))add('https://www.uniprot.org/uniprotkb/O15392/entry','UniProt O15392');
   if(mods&&records.some(p=>p&&!p.source)){
     add(RM,'RMBase v3.0');
     if(route==='source')add(refs.paper,'RMBase 论文');
@@ -113,6 +114,7 @@ const sqlCols='m6a+m1a+m5c+m7g+psi+nm+editing+other';
 const isLocal=location.hostname==='127.0.0.1';
 const publicSite='https://hanson2017ear.github.io/GeneLens/';
 const releases='https://github.com/hanson2017ear/GeneLens/releases';
+const latestSource='https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip';
 let pendingSearch=null;
 let db, gene, profiles=[], profile, currentPage='search', stars=[], edits={}, apiKey='',hasLocal=false, toastTimer, queryTimer;
 let filter='', page=0, onlyMods=false, onlyEdit=false;
@@ -435,11 +437,13 @@ function csv(){
   saveCsv([head,...lines],gene.symbol+'_'+(profile?.acc||'gene')+'.csv')
 }
 function saveCsv(lines,name){
-  const cell=v=>'"'+String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""')+'"';
+  const cell=v=>'"'+(typeof v==='number'?String(v):String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""'))+'"';
   download('\uFEFF'+lines.map(r=>r.map(cell).join(',')).join('\r\n'),name,'text/csv;charset=utf-8')
 }
 function renderSources(){
   const catalog=[
+    ['GEO · GSE61989','表达比较','人脐静脉内皮细胞，12 个样本。按 GPL6244 的 Gene ID 保留各条记录，展示表达矩阵原值和各组均值之差。',[['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989','样本与设计'],['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244','平台注释'],['https://pubmed.ncbi.nlm.nih.gov/25635998/','研究论文']]],
+    ['UniProtKB / Swiss-Prot','蛋白与结构','人类审阅条目按 Gene ID 关联，提取蛋白长度、带明确边界的结构域和重复区及 PDB 交叉引用。数据经整理，遵循 CC BY 4.0。',[['https://www.uniprot.org/','UniProt'],['https://creativecommons.org/licenses/by/4.0/','许可'],['https://www.rcsb.org/','RCSB PDB']]],
     ['NCBI Gene','基因信息','人类基因的标准符号、别名、Gene ID、染色体位置和 Ensembl 编号。',[[refs.gene,'数据说明'],[refs.geneFile,'下载人类基因表（GZ）']]],
     ['NCBI RefSeq','功能注释','英文功能摘要来自 UCSC hg38 的 ncbiRefSeqLink 表，按 Gene ID 匹配。中文概述由本项目整理。',[[refs.refseq,'UCSC 注释说明'],[refs.refseqFile,'下载注释表（GZ）']]],
     ['RMBase v3.0','RNA 修饰','使用 modGene 人类 hg38 数据。基因汇总选 Gene Case，单条转录本选 Transcript Case。',[[refs.modGene,'查询 modGene'],[RM,'字段说明'],[refs.geneMods,'下载基因表（GZ）'],[refs.txMods,'下载转录本表（GZ）']]],
@@ -468,7 +472,7 @@ function renderSources(){
 function storageNote(){return isLocal?'个人更新存入本机作业文件夹，收藏仅保存在此浏览器':'个人更新和收藏仅保存在当前浏览器，清除网站数据会丢失修改'}
 function navigate(initial=false){
   const route=location.hash.slice(1).split('?')[0];
-  currentPage=route==='sources'?'sources':db&&['data','stars','compare'].includes(route)?route:'search';
+  currentPage=route==='sources'?'sources':db&&['data','stars','compare','study'].includes(route)?route:db&&!route&&pendingSearch===null?'study':'search';
   clearTimeout(queryTimer);
   if($('panel').open)$('panel').close();
   $('suggest').hidden=true;
@@ -489,7 +493,8 @@ function navigate(initial=false){
       history.replaceState(null,'',recordHash(gene,profile));
       showGene(gene,profile?.acc,true,false);
     }
-  }else if(currentPage==='compare')openPairPage();
+  }else if(currentPage==='study')Study.open();
+  else if(currentPage==='compare')openPairPage();
   else if(currentPage==='sources')renderSources();
   else if(currentPage!=='search'){filter='';page=0;onlyMods=onlyEdit=false;library()}
   const titles={data:'数据库',stars:'我的收藏',sources:'数据来源'};
@@ -497,7 +502,7 @@ function navigate(initial=false){
   window.scrollTo(0,0);
 }
 function bind(){
-  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(releases,'下载本地版')}`;
+  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(latestSource,'本地最新版（不含模型）')}`;
   $('searchBtn').disabled=false;
   $('lookup').onsubmit=e=>{e.preventDefault();if($('term').value.trim())choose($('term').value.trim())};
   $('term').oninput=()=>{
@@ -541,7 +546,7 @@ function bind(){
     }
     if(d.q)return btn.closest('dialog')?ask(d.q):openChat(d.q);
     const actions={
-      chat:()=>openChat(),config,newChat:()=>openChat('',true),originalOnly:()=>conversation?.pending?.controller.abort(),
+      chat:()=>currentPage==='study'?Study.chat():openChat(),config,newChat:()=>openChat('',true),originalOnly:()=>conversation?.pending?.controller.abort(),
       toCompare:()=>location.hash=pairHash(initialPair()),
       jump:()=>{$('modifications').focus({preventScroll:true});$('modifications').scrollIntoView({block:'start'})},
       search:()=>location.hash='search',back:()=>showGene(gene,profile?.acc),

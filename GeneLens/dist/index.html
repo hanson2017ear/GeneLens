@@ -4,22 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f8fc">
-  <meta name="description" content="检索人类基因功能，比较基因或转录本的 RNA 修饰类型与位点记录数，查看 NCBI Gene、RefSeq 和 RMBase 原始数据来源。">
+  <meta name="description" content="核对人类基因、蛋白与 RNA 修饰，比较 GEO 或自己的表达表，检索文献并导出带来源的研究报告。">
   <title>GeneLens · 基因与 RNA 修饰数据库</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="genes.gz" as="fetch" crossorigin>
   <link rel="stylesheet" href="style.css?v=1.1.0">
+  <link rel="stylesheet" href="study.css?v=12">
   <script src="sql-wasm.js" defer></script>
   <script src="report.js?v=20261211sources" defer></script>
-  <script src="assistant.js?v=1.1.0" defer></script>
+  <script src="assistant.js?v=12" defer></script>
+  <script src="research-chat.js?v=12" defer></script>
   <script src="compare.js?v=1.1.0" defer></script>
-  <script src="app.js?v=20261212versions" defer></script>
+  <script src="analysis.js?v=12" defer></script>
+  <script src="study.js?v=12" defer></script>
+  <script src="app.js?v=20261213study" defer></script>
 </head>
 <body>
 <header>
   <div class="wrap top">
-    <a href="#search" class="brand"><img src="logo.svg" width="38" height="38" alt="">GeneLens</a>
+    <a href="#study" class="brand"><img src="logo.svg" width="38" height="38" alt="">GeneLens</a>
     <nav aria-label="主要导航">
+      <a href="#study" data-page="study"><i data-i="pie"></i>研究台</a>
       <a href="#search" data-page="search"><i data-i="search"></i>基因查询</a>
       <a href="#compare" data-page="compare"><i data-i="compare"></i>基因对比</a>
       <a href="#data" data-page="data"><i data-i="database"></i>数据库</a>
@@ -32,6 +37,7 @@
   </div>
 </header>
 <main class="wrap">
+  <section id="study" hidden></section>
   <section id="search">
     <div class="hero">
       <div class="intro">

@@ -80,6 +80,16 @@ class RuntimeTest(unittest.TestCase):
         auto = app.infer({'prompt':'question'})
         self.assertEqual((auto['mode'],auto['cached']),('lite',False))
 
+    def test_study_route_and_windows_headroom(self):
+        self.memory.return_value = (1600,4100)
+        with patch.object(app.os,'name','nt'):
+            self.assertEqual(app.model_status()['recommended'],'plus')
+            self.memory.return_value = (1600,1200)
+            self.assertEqual(app.model_status()['recommended'],'lite')
+        app.infer({'prompt':'classify this question','route':'study'})
+        self.assertIn('"changes"',self.requests[-1]['grammar'])
+        self.assertIn('"limits"',self.requests[-1]['grammar'])
+
     def test_timeouts_and_incomplete_answers_are_not_cached(self):
         self.replace(app,'REQUEST_SECONDS',0)
         with self.assertRaises(TimeoutError):

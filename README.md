@@ -6,7 +6,19 @@
 
 ## 在线体验
 
-无需登录或安装。首次打开加载约 12 MB 数据，可先提交查询。课堂投屏可用[网页二维码](resources/GeneLens-QR.png)，也可以直接打开以下示例。
+无需登录或安装。首次访问基因查询加载约 12 MB，研究台另需约 3 MB。课堂投屏可用[网页二维码](resources/GeneLens-QR.png)。
+
+## 研究台
+
+打开 [BIRC5 示例](https://hanson2017ear.github.io/GeneLens/#study?q=BIRC5) 或 [细胞分裂相关基因对照](https://hanson2017ear.github.io/GeneLens/#study?q=BIRC5+AURKB+CDCA8+INCENP+CCNB1+CDK1+MKI67+YAP1)，可直接问“哪条记录下降最多”“那第二条呢”“能证明分裂异常吗”。每条平台记录分别计算，RNA 修饰沿用 RMBase 的基因级汇总。报告可离线查看或打印，CSV 保留每个样本的原值。笔记和导入表只在当前页面保留，刷新前请先导出。
+
+- [GSE61989](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989) 收录 12 个样本、28,549 条矩阵记录。按 [GPL6244](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244) 的 Gene ID 关联。均值差按原尺度计算，各组减首组，未做显著性检验。跨基因映射单独提示，按差值筛选时排除。
+- 使用 [UniProtKB](https://www.uniprot.org/) 2026_04 人类审阅条目，整理蛋白编号、长度、结构域、重复区与 PDB 引用，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。RefSeq 编号来自随库的 UCSC ncbiRefSeqLink。旧版本编号需核对。点击查论文会将标准基因名和关键词发给 Europe PMC，失败时改查 PubMed，候选题录可选择加入报告。
+- 导入时从 Excel 粘贴或选 UTF-8 CSV / TSV。首列 gene，第二列可选 id，样本列使用相邻的分组名和序号，例如 control_1、control_2、case_1、case_2。最多 5 万行，每次查看 30 个标识。请使用单位和归一化方式可比较的数据。
+- GitHub Pages 由浏览器计算，支持研究台常用追问。最新源码的 Windows 本地服务另可使用 Qwen3 理解问题、改写部分定性描述和解读功能。自动模式视可用内存优先使用 4B，数值与来源始终取自数据表。v1.1.0 下载包早于研究台功能。
+- 在仓库根目录运行 `python resources/build_study.py --download` 可从公开数据重建研究快照，更新后运行 `node resources/test_study.cjs` 核对。压缩数据中保留来源地址、UniProt 版本和输入文件的 SHA-256。
+
+## 基因与转录本示例
 
 | 查询 | 可以核对的内容 |
 | --- | --- |

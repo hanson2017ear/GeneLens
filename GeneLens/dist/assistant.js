@@ -87,13 +87,13 @@ function config(){
   ];
   const primaryMode=isLocal?`<h3>Qwen3 · 本地模型</h3>
     ${hasLocal?`<div class="engine-bar"><span id="engineState" role="status">正在读取状态…</span><button id="stopModel" type="button" class="tiny-link" disabled>释放内存</button></div>`:''}
-    <p class="engine-note">功能解读在本机完成，统计由数据库计算。模型闲置两分钟后自动卸载，最近的回答缓存在内存中，关闭程序后清空。</p>
+    <p class="engine-note">自动模式在内存允许时优先使用 4B。模型在本机解读功能、理解追问或整理表述，数值由数据库和表达表计算。闲置两分钟后卸载，关闭程序后清空缓存。</p>
     <form id="localModel">${options.map(([key,title,tip])=>`<label class="model-option"><input type="radio" name="mode" value="${key}" ${modelMode===key?'checked':''} ${key!=='auto'&&!localModels[key]?'disabled':''}><span><b>${title}</b><small ${key==='auto'?'id="autoTip"':''}>${tip}</small></span></label>`).join('')}
       ${hasLocal?`<fieldset class="depth"><legend>默认解读长度</legend><div>${Object.entries(depthLabels).map(([key,label])=>`<label><input type="radio" name="depth" value="${key}" ${key===explanationDepth?'checked':''}><span>${label}</span></label>`).join('')}</div></fieldset><small class="note">也可以直接追问“用一句话概括”或“详细讲讲”。</small>`:''}
       <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>`:
     `<h3>网页版 · 数据库直查</h3>
     <p>在浏览器里直接查询，无需登录或密钥。可以问“TP53 有哪些修饰？”或“哪条转录本位点最多？”。数量和占比由数据库计算。</p>
-    <p>要用 Qwen3 解读基因功能，可${link(releases,'下载 Windows 离线版')}，解压后双击“一键启动”。</p>
+    <p>要使用研究台和本地 Qwen3，可${link(latestSource,'下载 Windows 最新源码包')}，解压后依次双击“下载增强模型”和“一键启动”。${link(releases,'旧版离线包')}不含研究台。</p>
     <h3>本地 Qwen3 4B 示例报告</h3>
     <div class="source-links">${link(publicSite+'examples/TP53.html','TP53 功能与修饰')}${link(publicSite+'examples/compare.html','TP53 与 BRCA1 对比')}</div>
     <form id="localModel"><div class="actions"><button class="primary">${apiKey?'切回数据库直查':'开始提问'}</button></div></form>`;
@@ -143,6 +143,7 @@ function chatLabel(targets){
   return targets.map(({gene:g,profile:p})=>g.symbol+(p?.acc.startsWith('ENST')?' · '+p.acc:'')).join(' / ');
 }
 function nextPrompts(ctx){
+  if(ctx.study&&(!ctx.route||ctx.route==='study'))return ResearchChat.suggestions(ctx);
   const pair=ctx.targets.length===2;
   const tx=ctx.targets[0].profile?.acc.startsWith('ENST');
   const same=pair&&ctx.targets[0].gene.id===ctx.targets[1].gene.id;
@@ -165,17 +166,30 @@ function abandonPending(){
 function openChat(q='',reset=false){
   abandonPending();
   const paired=currentPage==='compare'&&pairView;
-  const key=paired?pairHash(pairView):gene.id+'/'+(profile?.acc||'');
+  const study=currentPage==='study'?Study.context():null;
+  const key=study?'study/'+study.version+'/'+study.selected.g.id+'/'+(study.custom?'mine':'geo')+'/'+study.results.map(t=>t.key).join(','):paired?pairHash(pairView):gene.id+'/'+(profile?.acc||'');
   const home=paired?pairView.targets.filter((t,i,list)=>list.findIndex(x=>targetID(x)===targetID(t))===i):[{gene,profile}];
   if(reset||conversation?.key!==key||q&&chatLabel(conversation.targets)!==chatLabel(home))conversation={key,targets:home,turns:[],lastPair:home.length===2?home:undefined,pairFilter:!!paired&&pairView.exclude,pairShare:!!paired&&pairView.share};
   const ctx=conversation;
+  if(study)ctx.study=study;
   const welcome=paired?`<strong>${home.length===2?'继续对比':'继续查询'} ${esc(home.map(targetText).join(' 和 '))}</strong>已带入当前统计范围，${pairView.exclude?'不含':'包含'} RNA 编辑。可以问“功能有什么区别？”或“m6A 占比差多少？”`:`<strong>想了解 ${esc(gene.symbol)} 的什么信息？</strong>可以问基因功能、比较两个基因，或按位点数查看转录本排名。每条回答都能展开原文，单独导出报告。`;
   dialog(assistantTitle(),`<div class="chat-title"><span class="pill">${esc(chatLabel(ctx.targets))}</span>
     <button data-action="config" class="plain">${esc(modelName())}</button><button data-action="newChat" class="plain">新对话</button></div>
-    <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${welcome}</div>`}</div>
+    <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${study?ResearchChat.welcome(study):welcome}</div>`}</div>
     <div class="quick" id="followups">${nextPrompts(ctx)}</div>
     <form class="ask" id="chatAsk"><input name="q" placeholder="输入问题，或接着上一条追问…" aria-label="提问" maxlength="240" required autocomplete="off"><button class="primary" aria-label="发送">${icon('send')}</button></form>`,'chat');
   $('chatAsk').context=ctx;
+  if(study)$('messages').onclick=async e=>{
+    const button=e.target.closest('.research-copy,.research-save');
+    if(!button)return;
+    const item=button.closest('.answer');
+    if(button.classList.contains('research-save')){
+      button.textContent=Study.saveNote(item.firstChild.textContent+'\n（'+item.querySelector('.answer-meta').textContent+'，待核对）');
+      return;
+    }
+    const text=[item.firstChild.textContent,...[...item.querySelectorAll('a')].map(a=>a.textContent+' '+a.href)].join('\n');
+    try{await navigator.clipboard.writeText(text);button.textContent='已复制'}catch{button.textContent='请选中回答复制'}
+  };
   $('chatAsk').onsubmit=e=>{e.preventDefault();ask(e.target.q.value)};
   $('messages').scrollTop=$('messages').scrollHeight;
   if(q)ask(q);else $('chatAsk').q.focus()
@@ -185,6 +199,7 @@ function openChat(q='',reset=false){
 // Normalize common traditional spellings in questions without changing displayed input.
 const variants={這:'这',個:'个',轉:'转',錄:'录',幾:'几',條:'条',點:'点',飾:'饰',類:'类',別:'别',幹:'干',麼:'么',數:'数',講:'讲',嗎:'吗',從:'从',來:'来',與:'与',裡:'里',兩:'两',釋:'释',對:'对',較:'较',區:'区',單:'单',簡:'简',請:'请',說:'说',佔:'占',種:'种',總:'总',還:'还',編:'编',輯:'辑',體:'体',複:'复',異:'异',後:'后',樣:'样',資:'资',庫:'库',勢:'势',據:'据',隻:'只',為:'为',幫:'帮',見:'见',們:'们',機:'机',組:'组',碼:'码',號:'号',處:'处',結:'结',難:'难',話:'话',變:'变',關:'关',係:'系',統:'统',長:'长',細:'细',寫:'写'};
 const normalizeQuestion=q=>q.trim().normalize('NFKC').replace(/[\u4e00-\u9fff]/g,s=>variants[s]||s).replace(/什麽/g,'什么')
+  .replace(/[證顯導達構該當讀併檢質義調別標響針顆減驗]/g,c=>({'證':'证','顯':'显','導':'导','達':'达','構':'构','該':'该','當':'当','讀':'读','併':'并','檢':'检','質':'质','義':'义','調':'调','別':'别','標':'标','響':'响','針':'针','顆':'颗','減':'减','驗':'验'}[c]))
   .replaceAll('邊','边').replaceAll('計','计').replaceAll('雙','双').replaceAll('減','减').replaceAll('項','项')
   .replaceAll('細','细').replaceAll('詳','详').replaceAll('說','说').replaceAll('開','开').replaceAll('話','话').replaceAll('編','编').replaceAll('碼','码').replaceAll('產','产')
   .replaceAll('連','连').replaceAll('鏈','链').replaceAll('網','网').replaceAll('獻','献').replaceAll('論','论')
@@ -423,6 +438,7 @@ function answerDepth(q){
   return isLocal&&!apiKey?explanationDepth:'standard';
 }
 function annotatedFacts(g,q){
+  if(g.id===332&&!g.synced)return 'BIRC5 编码 Survivin 蛋白。Survivin 是染色体乘客复合体的组成部分，参与染色体分离和胞质分裂，也与细胞凋亡的调节有关。';
   const depth=answerDepth(q),excerpt=summaryOf(g);
   const limit=depth==='detail'||g.synced?1450:g.zh?0:depth==='brief'?520:950;
   if(!limit)return g.zh;
@@ -495,7 +511,7 @@ async function explain(q,targets,ctx,job){
   const unique=targets.filter((t,i)=>targets.findIndex(x=>x.gene.id===t.gene.id)===i);
   const texts=unique.map(({gene:g})=>annotatedFacts(g,q));
   const original=unique.map(({gene:g},i)=>{
-    const source=g.zh||summaryOf(g)||'暂无可用的功能摘要。可在基因详情中尝试同步注释。';
+    const source=g.id===332&&!g.synced?texts[i]:g.zh||summaryOf(g)||'暂无可用的功能摘要。可在基因详情中尝试同步注释。';
     return source.startsWith(g.symbol)?source:g.symbol+' · '+source;
   }).join('\n');
   if(!texts.every(Boolean)||(!apiKey&&!hasLocal)||job.controller.signal.aborted)return {text:original,tag:'数据库原文'};
@@ -596,6 +612,25 @@ async function ask(question){
   },8000);
   feed.scrollTop=feed.scrollHeight;
   try{
+    if(ctx.study&&!/诊断|吃什么药|治疗|用药|剂量|处方/.test(q)){
+      const studyTurn=await ResearchChat.answer(q,ctx,job,box);
+      if(job.abandoned)return;
+      if(studyTurn){
+        const html=ResearchChat.markup(studyTurn);
+        box.innerHTML=html;
+        ctx.route='study';ctx.lastQuestion=q;ctx.studyLast=studyTurn;
+        if(studyTurn.targets.length===1&&studyTurn.targets[0].g){
+          const t=studyTurn.targets[0];ctx.targets=[{gene:t.g,profile:t.profile}];ctx.ranking=undefined;ctx.lastPair=undefined;
+        }
+        ctx.turns.push({html:user+'<div class="message answer">'+html+'</div>'});
+        if(ctx.turns.length>12){ctx.turns.shift();feed.innerHTML=ctx.turns.map(t=>t.html).join('')}
+        if($('chatAsk')===form){
+          document.querySelector('.chat-title .pill').textContent=studyTurn.title;
+          $('followups').innerHTML=nextPrompts(ctx);
+        }
+        return;
+      }
+    }
     const resolved=resolveTargets(q,ctx);
     const {explicit,fromRank,pairReference}=resolved;
     let {targets}=resolved;
