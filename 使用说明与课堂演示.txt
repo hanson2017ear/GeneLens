@@ -4,7 +4,15 @@ GeneLens　人类基因功能与 RNA 修饰查询
 一、打开网页
 
 在线查询　https://hanson2017ear.github.io/GeneLens/
-无需登录或安装。首次打开需加载约 12 MB，可以先输入基因名、编号或问题。
+无需登录或安装。首次打开基因查询需加载约 12 MB，研究台另需约 3 MB。
+研究台　https://hanson2017ear.github.io/GeneLens/#study?q=BIRC5
+打开后查看两条平台记录，展开“查看每个样本的原值与质控线索”，核对分组与均值差。
+直接问“BIRC5 下降了吗”，再追问“那第二条呢”“这能证明它导致分裂异常吗”。
+选择“细胞分裂 · 8 个基因”，再问“哪些基因的降幅最大”，或按均值差从全表筛选。
+“编号与蛋白”用于核对 RefSeq、UniProt、实验结构与预测模型。“文献与结论”可以检索
+候选论文，勾选后随报告导出。检索论文需要联网，会向 Europe PMC 或 PubMed 发送基因名与关键词。
+也可选择“导入表达表”，下载示例后换成自己的可比表达值。表格和笔记仅保留在当前页面。
+刷新或切换数据前，先导出 HTML 报告和 CSV。报告可用浏览器打印为 PDF。
 手机可扫描 resources/GeneLens-QR.png。点击概览中的统计数字可直接跳到 RNA 修饰分布。
 点击“分享”可复制当前基因、转录本或两组对比的链接。个人更新和收藏仅保存在当前浏览器。
 
@@ -14,7 +22,8 @@ GeneLens　人类基因功能与 RNA 修饰查询
 数据来源　https://hanson2017ear.github.io/GeneLens/#sources
 
 网页版的查询助手直接检索数据库。需要用 Qwen3 解读功能注释时，请使用 Windows 版。
-下载地址　https://github.com/hanson2017ear/GeneLens/releases
+含研究台的源码包（解压后需另下载模型）　https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip
+旧版发行包　https://github.com/hanson2017ear/GeneLens/releases
 
 在 Windows 上使用本地版
 
