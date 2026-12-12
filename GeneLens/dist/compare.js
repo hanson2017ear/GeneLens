@@ -130,7 +130,8 @@ function paintPair(){
   const canExplain=m.targets.every(t=>t.gene.zh||summaryOf(t.gene));
   const same=left.gene.id===right.gene.id;
   const selected=pairInsight?.key===pairInsightKey(m)?pairInsight:null;
-  $('compare').innerHTML=`<div class="libtitle row pair-heading"><h1>基因对比</h1><div class="row"><button class="outline" id="pair-csv">${icon('download')}对比表</button><button class="primary" id="pair-export">${icon('download')}导出报告</button></div></div>
+  document.title=m.targets.map(targetText).join(' 与 ')+' · 基因对比 | GeneLens';
+  $('compare').innerHTML=`<div class="libtitle row pair-heading"><h1>基因对比</h1><div class="row"><button class="outline" data-action="share" title="复制对比链接" aria-label="复制对比链接">${icon('link')}分享</button><button class="outline" id="pair-csv">${icon('download')}对比表</button><button class="primary" id="pair-export">${icon('download')}导出报告</button></div></div>
     <p class="libdesc">输入基因符号、别名、Gene ID 或转录本编号，按回车确认。两边可以选择同一基因的不同转录本。</p>
     <div class="pair-examples"><span>快速对比</span>${[['TP53','BRCA1'],['BRCA1','BRCA2'],['EGFR','ERBB2']].map(([a,b])=>`<button class="chip" data-example="${a},${b}">${a} / ${b}</button>`).join('')}<button class="tiny-link" id="pair-swap">${icon('swap')}交换 A / B</button></div>
     <div class="pair-pickers">${pairPicker(left,0,m)}${pairPicker(right,1,m)}</div>

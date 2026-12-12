@@ -10,8 +10,10 @@ function setModelStatus(status){
     modelMode=localModels[saved]?saved:'auto';
   }catch{}
 }
+const assistantTitle=()=>hasLocal||apiKey?'AI 助手':'查询助手';
 function modelName(){
   if(apiKey)return 'DeepSeek · 在线';
+  if(!isLocal)return '数据库直查';
   if(!hasLocal)return '数据库直查 · 设置模型';
   return modelMode==='auto'?'Qwen3 · 本地模型':localModels[modelMode]+' · 本地';
 }
@@ -23,18 +25,25 @@ function config(){
     ['plus','增强 · Qwen3 4B',localModels.plus?'适合比较两个基因、解读英文摘要。首次回答需要加载模型。':'在作业文件夹中运行“下载增强模型.cmd”（约 2.5 GB）。'],
     ['lite','轻量 · Qwen3 0.6B',localModels.lite?'适合快速概述和内存紧张时使用。':'运行“下载本地模型.cmd”（约 640 MB）。']
   ];
-  dialog('AI 助手设置',`<div class="article preferences">
-    <h3>本地千问</h3>
+  const primaryMode=isLocal?`<h3>本地千问</h3>
     <p>本地问答无需密钥。数量和比例由数据库计算，模型负责解释注释。模型闲置两分钟后释放内存。</p>
     <form id="localModel">${options.map(([key,title,tip])=>`<label class="model-option"><input type="radio" name="mode" value="${key}" ${modelMode===key?'checked':''} ${key!=='auto'&&!localModels[key]?'disabled':''}><span><b>${title}</b><small>${tip}</small></span></label>`).join('')}
-      <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>
+      <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>`:
+    `<h3>网页版 · 数据库直查</h3>
+    <p>在浏览器里直接查询，无需登录或密钥。可以问“TP53 有哪些修饰？”或“哪条转录本位点最多？”。数量和占比由数据库计算。</p>
+    <p>要用 Qwen3 解读基因功能，可${link(releases,'下载 Windows 离线版')}，解压后双击“一键启动”。</p>
+    <form id="localModel"><div class="actions"><button class="primary">${apiKey?'切回数据库直查':'开始提问'}</button></div></form>`;
+  dialog('助手设置',`<div class="article preferences">${primaryMode}
     <details ${apiKey?'open':''}><summary>在线模型 · DeepSeek（可选）</summary>
     <form id="settings"><label>DeepSeek API Key<input name="key" class="field wide" type="password" maxlength="300" autocomplete="off" placeholder="仅保存在本次打开的页面中"></label>
-    <p class="note">连接后，解释问题和所需注释将发送到 DeepSeek，按你的账户计费。切回本地或刷新页面即清除密钥。</p>
+    <p class="note">连接后，解释问题和所需注释将发送到 DeepSeek，按你的账户计费。切换模式或刷新页面即清除密钥。</p>
     <div class="actions"><button class="outline">连接 DeepSeek</button></div></form></details></div>`);
   $('localModel').onsubmit=e=>{
-    e.preventDefault();apiKey='';modelMode=e.target.elements.mode.value;
-    try{localStorage.setItem('genelens-model',modelMode)}catch{}
+    e.preventDefault();apiKey='';
+    if(isLocal){
+      modelMode=e.target.elements.mode.value;
+      try{localStorage.setItem('genelens-model',modelMode)}catch{}
+    }
     modelChanged()
   };
   $('settings').onsubmit=e=>{
@@ -92,7 +101,7 @@ function openChat(q='',reset=false){
   if(reset||conversation?.key!==key||q&&chatLabel(conversation.targets)!==chatLabel(home))conversation={key,targets:home,turns:[],lastPair:home.length===2?home:undefined,pairFilter:!!paired&&pairView.exclude,pairShare:!!paired&&pairView.share};
   const ctx=conversation;
   const welcome=paired?`<strong>${home.length===2?'继续对比':'继续查询'} ${esc(home.map(targetText).join(' 和 '))}</strong>已带入当前统计范围，${pairView.exclude?'不含':'包含'} RNA 编辑。可以问“功能有什么区别？”或“m6A 占比差多少？”`:`<strong>想了解 ${esc(gene.symbol)} 的什么信息？</strong>可以问基因功能、比较两个基因，或按位点数查看转录本排名。每条回答都能展开原文，单独导出报告。`;
-  dialog('AI 助手',`<div class="chat-title"><span class="pill">${esc(chatLabel(ctx.targets))}</span>
+  dialog(assistantTitle(),`<div class="chat-title"><span class="pill">${esc(chatLabel(ctx.targets))}</span>
     <button data-action="config" class="plain">${esc(modelName())}</button><button data-action="newChat" class="plain">新对话</button></div>
     <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${welcome}</div>`}</div>
     <div class="quick" id="followups">${nextPrompts(ctx)}</div>

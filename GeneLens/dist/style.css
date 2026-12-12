@@ -94,6 +94,17 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg width='14
 .legend-line.total{border-top:1px solid var(--border);padding-top:11px;color:var(--muted);font-size:.87rem;display:flex;justify-content:space-between}
 .note{font-size:.875rem;color:var(--muted);line-height:1.7}
 .loading,.empty{text-align:center;margin-top:22px;color:var(--muted);padding:56px 20px}
+#loadState{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+#loadProgress{display:block;width:min(340px,92%);height:7px;margin:18px auto 12px;accent-color:var(--primary);border:none;border-radius:12px;background:#edf0fb;overflow:hidden}
+#loadProgress::-webkit-progress-bar{background:#edf0fb}
+#loadProgress::-webkit-progress-value{border-radius:12px;background:var(--primary)}
+#loadHint,.empty button{overflow-wrap:anywhere;white-space:normal}
+.empty .outline{max-width:100%;margin:4px}
+.record-actions{gap:6px}
+.record-actions .tiny-link{min-height:36px;padding:0 6px;border-radius:8px}
+.record-actions .tiny-link:hover{background:var(--tint)}
+.scope-jump{display:none}
+#modifications{scroll-margin-top:14px}
 .empty h2{color:var(--ink);justify-content:center;margin:8px auto}
 .empty p{margin:8px 0 20px}
 .spinner{display:inline-block;width:18px;height:18px;vertical-align:middle;margin-right:10px;border:2px solid #dfe3fb;border-top-color:var(--primary);border-radius:50%;animation:spin .85s linear infinite}
@@ -235,6 +246,11 @@ dialog #toast{position:absolute;bottom:8px}
   .legend-line em{font-size:.84rem}.meta{gap:8px}
 }
 @media(max-width:860px){
+  .scope-jump{display:flex;justify-content:flex-start;gap:6px;color:#4348b4;background:#f1f3ff;margin-bottom:16px;padding:10px 12px;font-size:.84rem}
+  .scope-jump strong{font-weight:600;margin-left:auto}
+  .scope-jump svg{width:16px;height:16px}
+  .scope-jump:hover{background:#e7ebff}
+  .scope-jump:active{background:#d9defb}
   .wrap{width:93%}.brand{font-size:1.4rem}.brand img{width:32px}
   .top{gap:23px;height:67px}nav a{font-size:.92rem;gap:5px}nav{gap:18px}.tools{gap:13px}.ai-button{padding:9px 11px}
   .grid{grid-template-columns:1fr}.grid>.card{padding:20px 24px 0}
@@ -403,7 +419,8 @@ dialog.compare{width:min(850px,95vw)}
   .pair-switch button{padding:5px 9px}
   .pair-insight{margin:12px 0 14px;padding:10px 12px}
   .pair-insight strong{font-size:.91rem}.pair-insight span{font-size:.82rem}
-  .matrix-head,.matrix-row{grid-template-columns:57px minmax(0,1fr) 72px;gap:6px;padding-inline:0}
+  .matrix-head,.matrix-row{grid-template-columns:64px minmax(0,1fr) 72px;gap:6px;padding-inline:0}
+  .matrix-name strong{font-size:.82rem;white-space:nowrap}
   .matrix-head{font-size:.69rem}.matrix-row{font-size:.88rem;padding-block:12px}
   .matrix-name small{display:none}.matrix-gap{font-size:.78rem}
   .matrix-values>div{grid-template-columns:15px 1fr 48px;gap:5px}
@@ -450,4 +467,43 @@ dialog.compare{width:min(850px,95vw)}
   .source-item p,.source-paper p{font-size:.89rem}
   .source-paper>svg{display:none}.answer-links,.pair-source{font-size:.76rem}
   #footerSources{justify-content:center}
+}
+@media(max-width:960px){
+  .record-actions{gap:3px}
+  .record-actions .tiny-link{padding:0 4px}
+  .record-actions .icon-btn{padding:6px}
+}
+@media(max-width:465px){
+  .scope-heading{flex-wrap:wrap;gap:12px}
+  .scope-heading #scope{max-width:100%;width:100%;font-size:.9rem}
+  .pair-heading{flex-wrap:wrap}
+  .pair-heading>.row{flex:1;justify-content:flex-end}
+  .intro p{width:96%}
+  .loading{padding:35px 16px}
+  .record-actions .tiny-link{gap:3px;font-size:.81rem}
+  .record-actions .icon-btn{padding:5px}
+  .tools{gap:12px}
+  .tools .ai-button{padding:8px 10px}
+  .searchbar input,.ask input,.pair-input input{font-size:1rem}
+  .searchbar input::placeholder,.ask input::placeholder{font-size:.86rem}
+}
+@media(max-width:390px){
+  .record-actions .tiny-link svg,.pair-heading button svg,.tools .help svg{display:none}
+  .tools .ai-button{padding:8px;gap:4px}
+  .tools .help{font-size:.81rem}
+  .record-actions .tiny-link{padding-inline:5px}
+  .chartarea{padding-inline:0}
+}
+@media(max-width:350px){
+  .scope-jump{padding-inline:8px;font-size:.78rem}
+  .scope-jump svg:first-child{display:none}
+  .brand{font-size:1.23rem;gap:4px}
+  .brand img{width:26px}
+  .tools .ai-button svg{display:none}
+  .pair-heading>.row{justify-content:space-between}
+  .examples{gap:4px}
+  .examples button{padding:5px 4px}
+  .record-actions{gap:0}
+  .grid>.card{padding-inline:13px}
+  .searchbar button{padding-inline:12px}
 }

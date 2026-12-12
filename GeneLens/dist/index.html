@@ -4,14 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f8fc">
+  <meta name="description" content="检索人类基因功能，比较基因或转录本的 RNA 修饰类型与位点记录数，查看 NCBI Gene、RefSeq 和 RMBase 原始数据来源。">
   <title>GeneLens · 基因与 RNA 修饰数据库</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261211sources">
+  <link rel="preload" href="genes.gz" as="fetch" crossorigin>
+  <link rel="stylesheet" href="style.css?v=20261212web">
   <script src="sql-wasm.js" defer></script>
   <script src="report.js?v=20261211sources" defer></script>
-  <script src="assistant.js?v=20261211sources" defer></script>
-  <script src="compare.js?v=20261211sources" defer></script>
-  <script src="app.js?v=20261211sources" defer></script>
+  <script src="assistant.js?v=20261212web" defer></script>
+  <script src="compare.js?v=20261212web" defer></script>
+  <script src="app.js?v=20261212web" defer></script>
 </head>
 <body>
 <header>
@@ -25,7 +27,7 @@
     </nav>
     <div class="tools">
       <a class="help plain" href="#sources" data-page="sources" aria-label="数据来源与说明" title="数据来源与说明"><i data-i="book"></i><span>数据来源</span></a>
-      <button class="ai-button" data-action="chat"><i data-i="spark"></i>AI 助手</button>
+      <button class="ai-button" data-action="chat"><i data-i="spark"></i><span id="assistantLabel">查询助手</span></button>
     </div>
   </div>
 </header>
@@ -38,7 +40,7 @@
         <form id="lookup" autocomplete="off" role="search">
           <div class="searchbar">
             <i data-i="search"></i>
-            <input id="term" type="search" aria-label="基因符号、别名、编号或问题" placeholder="输入基因名、编号，或直接提问" maxlength="240" required>
+            <input id="term" type="search" aria-label="基因符号、别名、编号或问题" placeholder="基因名、编号或问题" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="240" required>
             <button class="primary" id="searchBtn" disabled>查询</button>
           </div>
           <div id="suggest" hidden></div>
@@ -46,7 +48,14 @@
         <div class="examples"><span>常用基因</span><button>TP53</button><button>BRCA1</button><button>EGFR</button><button>MYC</button><button>MALAT1</button></div>
       </div>
     </div>
-    <div id="result" aria-live="polite"><div class="loading"><span class="spinner"></span>正在载入人类基因数据库…</div></div>
+    <div id="result" aria-live="polite">
+      <div class="loading">
+        <noscript>请在浏览器中启用 JavaScript 后刷新页面。</noscript>
+        <div><span class="spinner"></span><span id="loadState">正在载入人类基因数据库…</span></div>
+        <progress id="loadProgress" aria-label="数据库下载进度"></progress>
+        <p class="note" id="loadHint">首次加载约 12 MB，可先输入基因或选择常用基因。</p>
+      </div>
+    </div>
   </section>
   <section id="compare" hidden></section>
   <section id="data" hidden></section>

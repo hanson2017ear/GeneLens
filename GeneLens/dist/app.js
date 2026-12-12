@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons = {
+  link:'<path d="m10 13 4-4m-5 1 4-4a4.25 4.25 0 1 1 6 6l-3 3M8 9l-3 3a4.25 4.25 0 1 0 6 6l4-4"/>',
   compare:'<path d="M3 4v16M7 6h12v4H7zM7 14h8v4H7z"/>',
   swap:'<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>',
   down:'<path d="m6 9 6 6 6-6"/>',
@@ -110,6 +111,9 @@ function answerLinks(targets,rankings,route){
 }
 const sqlCols='m6a+m1a+m5c+m7g+psi+nm+editing+other';
 const isLocal=location.hostname==='127.0.0.1';
+const publicSite='https://hanson2017ear.github.io/GeneLens/';
+const releases='https://github.com/hanson2017ear/GeneLens/releases';
+let pendingSearch=null;
 let db, gene, profiles=[], profile, currentPage='search', stars=[], edits={}, apiKey='',hasLocal=false, toastTimer, queryTimer;
 let filter='', page=0, onlyMods=false, onlyEdit=false;
 function rows(sql,params=[]){
@@ -154,28 +158,58 @@ function suggestions(t){
   if(/^\d+$|^ENS[GT]\d{11}/i.test(t))return find(t);
   return rows("SELECT id,symbol,name FROM genes WHERE symbol LIKE ? ESCAPE '!' ORDER BY length(symbol),symbol LIMIT 6",[t.replaceAll('_','!_')+'%']);
 }
-function showGene(g,acc='',updateInput=true,openSearch=true){
+// URLs identify records only. Never put questions, edited values or keys in a link.
+const recordHash=(g,p)=>'#search?'+new URLSearchParams({q:targetID({gene:g,profile:p})});
+function searchParam(hash){
+  if(!hash.startsWith('#search?'))return '';
+  return (new URLSearchParams(hash.slice(8)).get('q')||'').trim().slice(0,80);
+}
+function shareURL(){
+  return publicSite+(currentPage==='compare'?pairHash(pairView):recordHash(gene,profile));
+}
+async function shareResult(){
+  const url=shareURL(),note='链接仅定位公开记录，个人更新和对话不会随链接分享。';
+  try{
+    await navigator.clipboard.writeText(url);
+    toast('已复制查询链接。'+(Object.keys(edits).length?note:''));
+  }catch{
+    dialog('复制查询链接',`<div class="article"><p>请复制下方网址。</p><input id="shareURL" aria-label="查询链接" class="field wide" readonly value="${esc(url)}"><p class="note">${note}</p></div>`);
+    $('shareURL').select();
+  }
+}
+function showGene(g,acc='',updateInput=true,writeLink=true){
+  const hash=recordHash(g,acc?{acc}:null);
+  if(writeLink&&currentPage!=='search'){location.hash=hash;return}
+  if(writeLink&&location.hash!==hash)history.pushState(null,'',hash);
   gene=g;profiles=allMods(g.id);profile=profiles.find(x=>x.acc===acc)||profiles.find(x=>x.acc.startsWith('ENSG'));
   $('suggest').hidden=true;
   if(updateInput)$('term').value=acc.startsWith('ENST')?acc:g.symbol;
   clearTimeout(queryTimer);
-  if(openSearch&&currentPage!=='search')location.hash='search';
   render();
 }
-function choose(q){
+function choose(q,fromLink=false){
+  if(!db){
+    if(!$('loadHint'))return;
+    pendingSearch=q;
+    if(q)$('term').value=q;
+    $('loadHint').textContent=q?'加载完成后将自动查询“'+q.slice(0,48)+(q.length>48?'…':'')+'”。':'加载完成后将打开查询助手。';
+    return;
+  }
+  clearTimeout(queryTimer);
   const question=normalizeQuestion(q);
-  if(/[？?]|[\u4e00-\u9fff]|(?:what is|how many|compare |what does|function of|sites in)/i.test(question)){
+  if(!fromLink&&/[？?]|[\u4e00-\u9fff]|(?:what is|how many|compare |what does|function of|sites in)/i.test(question)){
     $('suggest').hidden=true;
     openChat(q,true);return;
   }
   const hits=find(q);
-  if(hits.length===1){showGene(hits[0],hits[0].acc);return}
+  if(hits.length===1){showGene(hits[0],hits[0].acc,true,!fromLink);return}
+  $('term').value=q;
   $('suggest').hidden=true;
+  document.title='选择查询记录 | GeneLens';
   const opts=hits.length?hits:suggestions(q);
   $('result').innerHTML=`<div class="empty">${icon('search')}<h2>${hits.length?'有多个匹配的基因':'没有找到完全匹配的记录'}</h2><p>${opts.length?'请根据名称和 Gene ID 选择一条记录。':'请检查人类基因符号或编号。也可以试试 TP53、7157 或 P53。'}</p>${opts.map(g=>`<button class="outline" data-pick="${g.id}">${esc(g.symbol)} · ${g.id} · ${esc(g.name)}</button>`).join(' ')}<div><button class="tiny-link" data-action="back">返回 ${esc(gene.symbol)}</button></div></div>`;
 }
-function chart(){
-  const {groups,total}=breakdown(profile);
+function chart({groups,total}){
   if(!total)return '<div class="no-chart"><p>暂未收录修饰位点</p><span class="note">未匹配到位点记录，无法判断 RNA 是否存在修饰。</span></div>';
   let at=0;
   const arcs=groups.map(x=>{
@@ -183,42 +217,51 @@ function chart(){
     const s=`<circle cx="100" cy="100" r="84" pathLength="100" stroke="${x.color}" stroke-width="28" fill="none" stroke-dasharray="${size-gap} ${100-size+gap}" stroke-dashoffset="${-at}"><title>${x.label} · ${x.count} 条</title></circle>`;
     at+=size;return s;
   }).join('');
-  return `<div class="chartarea"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">${arcs}</svg><div class="ringtext"><strong>${fmt(total)}</strong>位点总数</div></div>
+  return `<div class="chartarea"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">${arcs}</svg><div class="ringtext"><strong>${fmt(total)}</strong>位点记录</div></div>
     <div class="legend">${groups.map(x=>`<div class="legend-line" title="${x.full}"><span><i class="dot" style="background:${x.color}"></i>${x.label}</span><b>${fmt(x.count)}</b><em>${(x.count/total*100).toFixed(1)}%</em></div>`).join('')}
     <div class="legend-line total"><span>收录类别</span><b>${groups.length} 类</b></div></div></div>`;
 }
 function render(){
-  const g=gene,saved=stars.includes(g.id);
+  const g=gene,saved=stars.includes(g.id),stats=breakdown(profile);
+  $('assistantLabel').textContent=assistantTitle();
+  if(currentPage==='search')document.title=`${targetText({gene:g,profile})} · 基因功能与 RNA 修饰 | GeneLens`;
   const text=g.zh||g.summary||'暂未收录功能摘要。可在基因详情中联网更新注释，或查看 NCBI Gene 原始记录。';
   const scope=`<select id="scope" aria-label="选择基因或转录本">${profiles.map(p=>`<option value="${p.acc}" ${profile?.acc===p.acc?'selected':''}>${p.acc.startsWith('ENSG')?'基因汇总':p.acc}</option>`).join('')}</select>`;
   $('result').innerHTML=`<div class="grid">
     <article class="card">
-      <div class="heading"><h2>${icon('dna')}基因概览</h2><div class="row">
+      <div class="heading"><h2>${icon('dna')}基因概览</h2><div class="row record-actions">
         <button data-action="toCompare" class="tiny-link" title="与其他基因对比">${icon('compare')}对比</button>
+        <button data-action="share" class="tiny-link" title="复制当前查询链接" aria-label="复制当前查询链接">${icon('link')}分享</button>
         <button data-action="csv" class="icon-btn" title="导出查询结果" aria-label="导出查询结果">${icon('download')}</button>
         <button data-action="star" class="icon-btn ${saved?'saved':''}" aria-pressed="${saved}" title="${saved?'取消收藏':'收藏基因'}" aria-label="${saved?'取消收藏':'收藏基因'}">${icon('star')}</button></div></div>
       <div class="gene-title"><strong>${esc(g.symbol)}</strong><span class="badge">${esc(kinds[g.kind]||g.kind)}</span></div>
       <div class="gene-name">${esc(g.name)}</div>
       <div class="meta"><span>Gene ID <b>${g.id}</b></span><span>染色体位置 <b>${esc(g.locus==='-'?'暂无':g.locus)}</b></span></div>
+      <button type="button" class="scope-jump" data-action="jump" aria-controls="modifications">
+        ${icon('pie')}<span>${isTranscript(profile)?'当前转录本':'基因汇总'}</span>
+        <strong>${stats.total?`${stats.groups.length} 类 · ${fmt(stats.total)} 条位点记录`:'暂未收录修饰记录'}</strong>${icon('down')}
+      </button>
       <div class="summary"><h3>基因功能</h3><p class="clip">${esc(text)}</p></div>
       <div class="foot"><div class="source-links">${recordLinks(g)}</div><button class="plain" data-action="detail">${icon('book')}基因详情</button></div>
     </article>
-    <article class="card">
-      <div class="heading"><h2>${icon('pie')}RNA 修饰分布</h2>${profiles.length?scope:''}</div>
-      ${chart()}
-      ${profiles.length>1?`<div class="scope-line"><span>${profile.editing?'含 RNA 编辑 '+fmt(profile.editing)+' 条':'当前记录未含 RNA 编辑'}</span><button class="tiny-link" data-action="compare">比较 ${profiles.length-1} 条转录本</button></div>`:''}
+    <article class="card" id="modifications" tabindex="-1" aria-label="RNA 修饰分布">
+      <div class="heading scope-heading"><h2>${icon('pie')}RNA 修饰分布</h2>${profiles.length?scope:''}</div>
+      ${chart(stats)}
+      ${profile?`<div class="scope-line"><span>${profile.editing?'含 RNA 编辑 '+fmt(profile.editing)+' 条':'当前记录未含 RNA 编辑'}</span>${profiles.length>1?`<button class="tiny-link" data-action="compare">比较 ${profiles.length-1} 条转录本</button>`:''}</div>`:''}
       <div class="foot"><div class="source-links">${modOrigin(profile)}${isTranscript(profile)?link(ensemblURL(g,profile),'Ensembl 转录本'):profile&&!profile.source?link(refs.paper,'来源论文'):''}</div><button class="plain" data-action="evidence">${icon('list')}位点明细</button></div>
     </article>
     </div>
     <section class="card assistant">
-      <div class="row"><h2>${icon('spark')}AI 助手</h2><button class="plain model-switch" data-action="config" title="切换模型">${modelName()} ${icon('down')}</button></div>
-      <form class="ask" id="inlineAsk"><input name="q" aria-label="向 AI 助手提问" placeholder="想了解 ${esc(g.symbol)} 的哪些信息？" required maxlength="240"><button class="primary" aria-label="发送问题">${icon('send')}</button></form>
+      <div class="row"><h2>${icon('spark')}${assistantTitle()}</h2><button class="plain model-switch" data-action="config" title="助手设置">${modelName()} ${icon('down')}</button></div>
+      <form class="ask" id="inlineAsk"><input name="q" aria-label="向${assistantTitle()}提问" placeholder="想了解 ${esc(g.symbol)} 的哪些信息？" required maxlength="240"><button class="primary" aria-label="发送问题">${icon('send')}</button></form>
       ${quickQuestions()}
     </section>`;
   if($('scope'))$('scope').onchange=e=>{
     profile=profiles.find(p=>p.acc===e.target.value);
-    if(/^ENST/i.test($('term').value))$('term').value=profile.acc.startsWith('ENST')?profile.acc:gene.symbol;
-    render()
+    history.replaceState(null,'',recordHash(gene,profile));
+    $('term').value=targetText({gene,profile});
+    render();
+    $('scope').focus({preventScroll:true});
   };
   $('inlineAsk').onsubmit=e=>{e.preventDefault();openChat(e.target.q.value)};
 }
@@ -397,7 +440,7 @@ function renderSources(){
     ['MyGene.info','联网更新','手动更新成功后，基因详情显示对应的返回记录和同步日期。',[[refs.sync,'注释服务说明']]]
   ];
   $('sources').innerHTML=`<div class="libtitle row"><h1>数据来源</h1><a href="#search" class="tiny-link">${icon('search')}查询基因</a></div>
-    <p class="libdesc">人类 · GRCh38 / hg38　基线整理于 2026 年 12 月 7 日。查询可离线使用，打开外部链接需要联网。官网文件可能随版本更新。</p>
+    <p class="libdesc">人类 · GRCh38 / hg38　基线整理于 2026 年 12 月 7 日。${isLocal?'查询可离线使用':'数据载入后，查询在当前浏览器中完成'}，打开外部链接需要联网。官网文件可能随版本更新。</p>
     <div class="card source-catalog">${catalog.map(([name,topic,desc,links])=>`<div class="source-item"><div><h2>${name}</h2><span>${topic}</span></div><div><p>${desc}</p><div class="source-links">${links.map(([url,label])=>link(url,label)).join('')}</div></div></div>`).join('')}</div>
     <div class="card source-paper">${icon('book')}<div><h2>RMBase 数据库论文</h2>
       <p>${link(refs.paper,'RMBase v3.0: decode the landscape, mechanisms and functions of RNA modifications')}</p>
@@ -405,7 +448,7 @@ function renderSources(){
     <details class="card source-method"><summary>统计方法与使用说明</summary><div class="article"><h3>本库收录了什么</h3>
     <p>人类参考基因组 GRCh38（hg38）。基线数据包含 65,881 条基因记录，15,053 条有 RefSeq 功能摘要。21,389 个基因和 147,419 条转录本匹配到修饰记录。</p>
     <h3>基因功能</h3>
-    <p>24 个常用基因附有中文概述，其余可让助手解读英文摘要。在基因详情中可以通过 MyGene.info 联网更新英文原文。</p>
+    <p>24 个常用基因附有中文概述。其余有英文摘要的基因可在连接模型后解读。在基因详情中可以通过 MyGene.info 联网更新英文原文。</p>
     <h3>RNA 修饰怎样计数</h3>
     <p>使用 ${link(RM,'RMBase v3.0')} 的人类 modGene 数据表。按唯一对应的 Ensembl 基因编号连接两库。基因汇总来自基因表，转录本按类别和位点编号去重，同一个位点可能对应多条转录本。</p>
     <p>按原表分为 m⁶A、m¹A、m⁵C、m⁷G、Ψ、Nm、RNA 编辑和其他八类。“其他”可能包含多种修饰。不同类别的记录相加得到总数，不能推断这些修饰在一个分子或同一组织内同时出现。暂未收录也可能是编号没有唯一匹配。</p>
@@ -416,10 +459,12 @@ function renderSources(){
     <p>${storageNote()}。“数据库”可导出当前 SQLite 文件，位点明细可导出分类统计。个人更新的计数以用户填写的出处为准。</p></div></details>`;
 }
 function storageNote(){return isLocal?'个人更新存入本机作业文件夹，收藏仅保存在此浏览器':'个人更新和收藏仅保存在当前浏览器，清除网站数据会丢失修改'}
-function navigate(){
+function navigate(initial=false){
   const route=location.hash.slice(1).split('?')[0];
   currentPage=route==='sources'?'sources':db&&['data','stars','compare'].includes(route)?route:'search';
   clearTimeout(queryTimer);
+  if($('panel').open)$('panel').close();
+  $('suggest').hidden=true;
   if(currentPage!=='compare')stopPairTask();
   document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==currentPage);
   document.querySelectorAll('a[data-page]').forEach(a=>{
@@ -427,16 +472,33 @@ function navigate(){
     a.classList.toggle('active',active);
     if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   });
-  if(currentPage==='compare')openPairPage();
+  if(currentPage==='search'&&db){
+    const q=searchParam(location.hash);
+    if(q)choose(q,true);
+    else if(!route&&!initial){
+      $('term').value='';
+      showGene(geneById(7157),'',false,false);
+    }else if(!initial){
+      history.replaceState(null,'',recordHash(gene,profile));
+      showGene(gene,profile?.acc,true,false);
+    }
+  }else if(currentPage==='compare')openPairPage();
   else if(currentPage==='sources')renderSources();
   else if(currentPage!=='search'){filter='';page=0;onlyMods=onlyEdit=false;library()}
+  const titles={data:'数据库',stars:'我的收藏',sources:'数据来源'};
+  if(titles[currentPage])document.title=titles[currentPage]+' | GeneLens';
   window.scrollTo(0,0);
 }
 function bind(){
-  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}`;
-  $('lookup').onsubmit=e=>{e.preventDefault();if(db&&$('term').value.trim())choose($('term').value.trim())};
+  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(releases,'下载本地版')}`;
+  $('searchBtn').disabled=false;
+  $('lookup').onsubmit=e=>{e.preventDefault();if($('term').value.trim())choose($('term').value.trim())};
   $('term').oninput=()=>{
     clearTimeout(queryTimer);
+    if(!db&&pendingSearch!==null&&$('loadHint')){
+      pendingSearch=null;
+      $('loadHint').textContent='可先提交查询，数据加载完成后将自动显示结果。';
+    }
     const q=$('term').value.trim();
     $('suggest').hidden=true;
     if(q&&db)queryTimer=setTimeout(()=>{
@@ -460,8 +522,8 @@ function bind(){
     const d=btn.dataset;
     if(d.action==='close')return $('panel').close();
     if(d.action==='retry')return location.reload();
-    if(!db)return;
     if(btn.closest('.examples'))return choose(btn.textContent);
+    if(!db){if(d.action==='chat')choose('');return}
     if(d.pick){if($('panel').open)$('panel').close();return showGene(geneById(+d.pick),d.acc||'')}
     if(d.star)return toggleStar(+d.star);
     if(d.delta){page+=Number(d.delta);refreshTable();return}
@@ -474,24 +536,79 @@ function bind(){
     const actions={
       chat:()=>openChat(),config,newChat:()=>openChat('',true),originalOnly:()=>conversation?.pending?.controller.abort(),
       toCompare:()=>location.hash=pairHash(initialPair()),
+      jump:()=>{$('modifications').focus({preventScroll:true});$('modifications').scrollIntoView({block:'start'})},
       search:()=>location.hash='search',back:()=>showGene(gene,profile?.acc),
-      detail,star:()=>toggleStar(gene.id),evidence,edit,sync:()=>sync(btn),csv,compare,
+      detail,star:()=>toggleStar(gene.id),evidence,edit,sync:()=>sync(btn),csv,compare,share:shareResult,
       backup:()=>download(db.export(),`GeneLens-${today()}.sqlite`,'application/vnd.sqlite3'),
       undo:()=>undo(d.key),confirmUndo:()=>restore(d.key)
     };
     if(Object.hasOwn(actions,d.action))actions[d.action]();
   });
-  window.addEventListener('hashchange',navigate);
+  window.addEventListener('hashchange',()=>{
+    if(!db)pendingSearch=null;
+    navigate();
+  });
 }
 async function loadDatabase(){
   const r=await fetch('genes.gz');
-  if(!r.ok)throw Error('数据库文件未加载成功。');
-  const data=new Uint8Array(await r.arrayBuffer());
-  if(data[0]===0x1f&&data[1]===0x8b){
-    const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+  if(!r.ok)throw Error('数据库文件未加载成功（HTTP '+r.status+'）。');
+  const total=Number(r.headers.get('Content-Length')),bar=$('loadProgress'),label=$('loadState');
+  let file;
+  if(r.body&&total>0&&!r.headers.get('Content-Encoding')){
+    const reader=r.body.getReader(),chunks=[];
+    let received=0,percent=-1;
+    bar.max=total;
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      chunks.push(value);
+      received+=value.length;
+      const next=Math.floor(100*received/total);
+      if(next!==percent){
+        percent=next;bar.value=received;
+        label.textContent='正在载入人类基因数据库 · '+percent+'%';
+      }
+    }
+    if(received!==total)throw Error('数据库下载不完整，请重新载入。');
+    file=new Blob(chunks);
+  }else file=await r.blob();
+  label.textContent='正在打开基因和转录本数据…';
+  const header=new Uint8Array(await file.slice(0,2).arrayBuffer());
+  let data=file;
+  if(header[0]===0x1f&&header[1]===0x8b){
+    data=new Response(file.stream().pipeThrough(new DecompressionStream('gzip')));
   }
-  return data;
+  const bytes=new Uint8Array(await data.arrayBuffer());
+  if(new TextDecoder().decode(bytes.subarray(0,16))!=='SQLite format 3\0')throw Error('数据库文件格式不正确。');
+  return bytes;
+}
+function restoreSettings(status){
+  try{
+    const saved=JSON.parse(localStorage.getItem('genelens-stars'));
+    if(Array.isArray(saved))stars=saved.filter(Number.isSafeInteger);
+  }catch{}
+  let records=status.edits,skipped=false;
+  if(!isLocal){
+    let raw;
+    try{raw=localStorage.getItem(editKey)}catch{}
+    if(raw)try{records=JSON.parse(raw)}catch{skipped=true}
+  }
+  for(const [key,entry] of Object.entries(records||{})){
+    try{
+      const valid=/^g:\d+$/.test(key)?typeof entry?.name==='string'&&typeof entry.summary==='string':
+        /^m:ENS[GT]\d+(\.\d+)?$/.test(key)&&Array.isArray(entry?.counts)&&entry.counts.length===types.length&&
+        entry.counts.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e7)&&entry.counts.some(Boolean)&&typeof entry.source==='string';
+      if(!valid||typeof entry.date!=='string'){skipped=true;continue}
+      applyEdit(key,entry);
+      if(db.getRowsModified()===1)edits[key]=entry;else skipped=true;
+    }catch{skipped=true}
+  }
+  if(skipped)toast('个人更新未能全部读取，仍可查询原始记录。');
+  try{
+    const saved=JSON.parse(sessionStorage.getItem('restoreGene'));
+    sessionStorage.removeItem('restoreGene');
+    if(Array.isArray(saved)&&Number.isSafeInteger(saved[0])&&geneById(saved[0]))return saved;
+  }catch{}
 }
 async function boot(){
   bind();
@@ -500,18 +617,20 @@ async function boot(){
     const [SQL,bytes,status]=await Promise.all([initSqlJs(),loadDatabase(),isLocal?fetch('/api/status').then(r=>r.json()):{}]);
     setModelStatus(status);
     db=new SQL.Database(bytes);
-    try{stars=JSON.parse(localStorage.getItem('genelens-stars')||'[]');if(!Array.isArray(stars))stars=[]}catch{stars=[]}
-    edits=isLocal?status.edits||{}:JSON.parse(localStorage.getItem(editKey)||'{}');
-    for(const [key,entry] of Object.entries(edits))applyEdit(key,entry);
-    $('searchBtn').disabled=false;
-    const previous=JSON.parse(sessionStorage.getItem('restoreGene')||'null');
-    sessionStorage.removeItem('restoreGene');
-    showGene(geneById(previous?.[0]||7157),previous?.[1]||'',!!previous,false);navigate();
-    if(location.hash==='#assistant')openChat();
+    const typed=$('term').value,previous=restoreSettings(status);
+    showGene(geneById(previous?.[0]||7157),typeof previous?.[1]==='string'?previous[1]:'',!!previous,false);
+    navigate(true);
+    if(typed&&currentPage==='search')$('term').value=typed;
+    if(pendingSearch&&currentPage==='search')choose(pendingSearch);
+    else if(pendingSearch===''||location.hash==='#assistant')openChat();
+    pendingSearch=null;
     if(previous)toast('已恢复原始记录。');
   }catch(e){
     db=null;
-    $('result').innerHTML=`<div class="empty"><h2>未能载入数据库</h2><p>请使用新版 Chrome 或 Edge，通过作业包的“一键启动”打开网页。</p><p class="note">${esc(e.message)}</p><button class="primary" data-action="retry">重新载入</button></div>`;
+    $('searchBtn').disabled=true;
+    const help=isLocal?'请使用新版 Chrome 或 Edge，通过作业包的“一键启动”打开网页。':
+      '请检查网络并用新版浏览器重试。首次访问需加载约 12 MB 数据，也可以'+link(releases,'下载 Windows 版')+'。';
+    $('result').innerHTML=`<div class="empty"><h2>未能载入数据库</h2><p>${help}</p><p class="note">${esc(e.message)}</p><button class="primary" data-action="retry">重新载入</button></div>`;
   }
 }
 boot();
