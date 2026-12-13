@@ -94,7 +94,8 @@ function config(){
       <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>`:
     `<h3>网页版 · 数据库直查</h3>
     <p>在浏览器里直接查询，无需登录或密钥。可以问“TP53 有哪些修饰？”或“哪条转录本位点最多？”。数量和占比由数据库计算。</p>
-    <p>想自由聊天、改写文字或多轮追问，可${link(latestSource,'下载 Windows 最新源码包')}，解压后依次双击“下载增强模型”和“一键启动”，再点“自由提问”。本机对话由 Qwen3 处理。${link(releases,'旧版离线包')}不含自由对话。</p>
+    <p>想用 Qwen3 自由提问，请${link(releases,'下载含模型的 Windows 离线版')}。合并、解压后双击“一键启动”，进入研究台点“自由提问”。</p>
+    <p>也可以${link(litePackage,'下载精简版（不含模型）')}，解压后先双击“下载增强模型”，再双击“一键启动”。</p>
     <h3>本地 Qwen3 4B 示例报告</h3>
     <div class="source-links">${link(publicSite+'examples/TP53.html','TP53 功能与修饰')}${link(publicSite+'examples/compare.html','TP53 与 BRCA1 对比')}</div>
     <form id="localModel"><div class="actions"><button class="primary">${apiKey?'切回数据库直查':'开始提问'}</button></div></form>`;

@@ -24,10 +24,13 @@ GeneLens　人类基因功能与 RNA 修饰查询
 数据来源　https://hanson2017ear.github.io/GeneLens/#sources
 
 网页版的查询助手直接检索数据库。需要用 Qwen3 自由提问时，请使用最新 Windows 本地版。
-含研究台的源码包（解压后需另下载模型）　https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip
-旧版发行包　https://github.com/hanson2017ear/GeneLens/releases
+Windows 完整离线版（含模型）　https://github.com/hanson2017ear/GeneLens/releases/tag/v1.2.0
+Windows 精简提交版（不含模型）　https://github.com/hanson2017ear/GeneLens/releases/download/v1.2.0/GeneLens-lite-win64.zip
 
 在 Windows 上使用本地版
+
+如果从 GitHub 下载完整离线版，请将 .001、.002 两个分卷和 Join-GeneLens.cmd 放在同一文件夹。
+双击 Join-GeneLens.cmd 合并并校验。已有完整 ZIP 或选择精简版的用户可直接解压。
 
 在 Windows 10 或 11 的 64 位电脑上，将压缩包完整解压到可写文件夹，双击“一键启动.cmd”。
 浏览器会打开 http://127.0.0.1:8765/ 。运行时保留命令窗口，结束时在窗口中按 Ctrl+C。

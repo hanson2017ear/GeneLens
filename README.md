@@ -1,6 +1,6 @@
 # GeneLens
 
-**[打开 GeneLens，直接查询人类基因](https://hanson2017ear.github.io/GeneLens/)**　·　[数据来源](https://hanson2017ear.github.io/GeneLens/#sources)　·　[下载最新版 Windows 源码包](https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip)
+**[打开 GeneLens，直接查询人类基因](https://hanson2017ear.github.io/GeneLens/)**　·　[数据来源](https://hanson2017ear.github.io/GeneLens/#sources)　·　[下载 Windows 本地版](https://github.com/hanson2017ear/GeneLens/releases/tag/v1.2.0)
 
 医学大数据与生物信息理论与实践个人课程作业。输入基因符号、别名、Gene ID 或转录本编号，查看基因功能、RNA 修饰类别、位点记录数和数据来源。
 
@@ -19,7 +19,7 @@
 - [GSE61989](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989) 收录 12 个样本、28,549 条矩阵记录。按 [GPL6244](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244) 的 Gene ID 关联。均值差按原尺度计算，各组减首组，未做显著性检验。跨基因映射单独提示，按差值筛选时排除。
 - 使用 [UniProtKB](https://www.uniprot.org/) 2026_04 人类审阅条目，整理蛋白编号、长度、结构域、重复区与 PDB 引用，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。RefSeq 编号来自随库的 UCSC ncbiRefSeqLink。旧版本编号需核对。点击查论文会将标准基因名和关键词发给 Europe PMC，失败时改查 PubMed，候选题录可选择加入报告。
 - 导入时从 Excel 粘贴或选 UTF-8 CSV / TSV。首列 gene，第二列可选 id，样本列使用相邻的分组名和序号，例如 control_1、control_2、case_1、case_2。最多 5 万行，每次查看 30 个标识。请使用单位和归一化方式可比较的数据。
-- GitHub Pages 由浏览器计算，支持研究台常用追问。Windows 最新版还支持自由对话。v1.1.0 下载包早于研究台和自由对话功能。
+- GitHub Pages 由浏览器计算，支持研究台常用追问。Windows 版从 v1.2.0 起支持研究台和本地自由对话。
 - 在仓库根目录运行 `python resources/build_study.py --download` 可从公开数据重建研究快照，更新后运行 `node resources/test_study.cjs` 核对。压缩数据中保留来源地址、UniProt 版本和输入文件的 SHA-256。
 
 ## 基因与转录本示例
@@ -60,11 +60,11 @@
 
 ## 在 Windows 上运行
 
-1. [下载最新版源码包](https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip) 并解压到可写文件夹，或克隆此仓库。
-2. 使用源码包或精简版时，双击 `下载增强模型.cmd` 安装 Qwen3 4B，或用 `下载本地模型.cmd` 安装轻量 0.6B。已有模型或只查数据库可跳过。
-3. 双击 `一键启动.cmd`，浏览器会打开本机网页。运行期间保留命令窗口。
+1. [完整离线版](https://github.com/hanson2017ear/GeneLens/releases/tag/v1.2.0) 含两款模型。下载 `GeneLens-offline-win64.zip.001`、`GeneLens-offline-win64.zip.002` 和 `Join-GeneLens.cmd`，放在同一文件夹。双击合并脚本，校验通过后解压生成的 ZIP。
+2. 如果只想下载一个较小的文件，可用[精简版](https://github.com/hanson2017ear/GeneLens/releases/download/v1.2.0/GeneLens-lite-win64.zip)。解压后双击 `下载增强模型.cmd` 安装 Qwen3 4B，或用 `下载本地模型.cmd` 安装轻量 0.6B。已有模型或只查数据库可跳过模型下载。
+3. 任选一版，解压到可写的文件夹后双击 `一键启动.cmd`。浏览器会打开本机网页，运行期间保留命令窗口。
 
-完整离线版含两款模型和 Windows 64 位运行环境。升级时可将旧版 `runtime` 里的 `.gguf` 复制到新版同名目录。要保留个人更新，请先关闭旧版本并备份 `个人更新.sqlite`，再将它复制到新目录的启动脚本旁。
+两版均含 Windows 64 位运行环境。升级时可将旧版 `runtime` 里的 `.gguf` 复制到新版同名目录。要保留个人更新，请先关闭旧版本并备份 `个人更新.sqlite`，再将它复制到新目录的启动脚本旁。
 
 ## 课堂演示
 

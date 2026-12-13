@@ -117,8 +117,8 @@ function answerLinks(targets,rankings,route){
 const sqlCols='m6a+m1a+m5c+m7g+psi+nm+editing+other';
 const isLocal=location.hostname==='127.0.0.1';
 const publicSite='https://hanson2017ear.github.io/GeneLens/';
-const releases='https://github.com/hanson2017ear/GeneLens/releases';
-const latestSource='https://github.com/hanson2017ear/GeneLens/archive/refs/heads/main.zip';
+const releases='https://github.com/hanson2017ear/GeneLens/releases/tag/v1.2.0';
+const litePackage='https://github.com/hanson2017ear/GeneLens/releases/download/v1.2.0/GeneLens-lite-win64.zip';
 let pendingSearch=null;
 let db, gene, profiles=[], profile, currentPage='search', stars=[], edits={}, apiKey='',hasLocal=false, toastTimer, queryTimer;
 let filter='', page=0, onlyMods=false, onlyEdit=false;
@@ -508,7 +508,7 @@ function navigate(initial=false){
   window.scrollTo(0,0);
 }
 function bind(){
-  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(latestSource,'本地最新版（不含模型）')}`;
+  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(releases,'下载 Windows 本地版')}`;
   $('searchBtn').disabled=false;
   $('lookup').onsubmit=e=>{e.preventDefault();if($('term').value.trim())choose($('term').value.trim())};
   $('term').oninput=()=>{
