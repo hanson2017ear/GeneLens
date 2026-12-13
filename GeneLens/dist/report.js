@@ -48,6 +48,7 @@ a svg{width:12px;height:12px;vertical-align:baseline}a:hover{text-decoration:und
 </style></head><body><main>
 <header class="row"><b>GeneLens</b><span>人类基因与 RNA 修饰查询报告　/　${esc(date)}</span></header>
 <h1>${esc(label)}</h1><p>${esc(question)}</p>
+<p class="muted">RMBase 收录的是位点记录；记录数不等于样本中的 RNA 修饰水平。</p>
 <div class="answer">${esc(answer)}<small>${esc(tags.join(' · '))}</small></div>
 ${turn.matrix?matrixReportHTML(turn.matrix):''}
 ${rankings.map(reportRanking).join('')}

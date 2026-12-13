@@ -181,11 +181,15 @@ function openChat(q='',reset=false,browse=false,typed=false){
   Questions.bind(ctx);
   if(free)FreeChat.bind(ctx);
   if(study)$('messages').onclick=async e=>{
-    const button=e.target.closest('.research-copy,.research-save');
+    const button=e.target.closest('.research-copy,.research-save,.research-view-report');
     if(!button)return;
+    if(button.classList.contains('research-view-report')){Study.viewReportNotes();return;}
     const item=button.closest('.answer');
     if(button.classList.contains('research-save')){
-      button.textContent=Study.saveNote(item.firstChild.textContent+'\n（'+item.querySelector('.answer-meta').textContent+'，待核对）');
+      const result=Study.saveNote(item.firstChild.textContent+'\n（'+item.querySelector('.answer-meta').textContent+'，待核对）');
+      item.querySelector('.research-note-status').textContent=result.message;
+      item.querySelector('.research-view-report').hidden=!result.saved;
+      if(result.saved)button.textContent='已加入笔记';
       return;
     }
     const text=[item.firstChild.textContent,...[...item.querySelectorAll('a')].map(a=>a.textContent+' '+a.href)].join('\n');

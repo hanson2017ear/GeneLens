@@ -14,7 +14,7 @@ const Study=(()=>{
   const note=text=>`<p class="s-note">${text}</p>`;
   const geoLinks=()=>[link(geoUrl+'GSE61989','GSE61989'),link(geoUrl+'GPL6244','GPL6244'),link(pmid(25635998),'研究论文'),link(data.urls['GSE61989_series_matrix.txt.gz'],'表达矩阵 ↓'),link(data.urls['GPL6244.annot.gz'],'平台注释 ↓')].join(' · ');
   let data,index,loading,custom,cohort,results=[],entries=[],selected,tab=0,lastHash,version=0;
-  let paperSearch=new Map(),drafts=new Map(),included=new Map();
+  let paperSearch=new Map(),drafts=new Map(),included=new Map(),savedAnswers=new Map();
   const BIRC='BIRC5 编码 Survivin。它是染色体乘客复合体的组成部分，参与染色体分离和胞质分裂。';
   function load(){
     if(!loading)loading=fetch('study-data.gz?v=12').then(async r=>{
@@ -154,7 +154,7 @@ const Study=(()=>{
   function render(){
     const t=selected,out=$('s-output');
     const sourceBar=`<div class="s-line s-tools"><div>${custom?`<strong>我的表达表</strong> · ${fmt(custom.records.size)} 个标识 · 仅此页面 <button data-do="reset">切回 GEO</button>`:`${link(geoUrl+'GSE61989','GSE61989')} · HUVEC · 30 h`} · ${cohort.samples.length} 个样本</div>
-      <div class="s-actions"><button data-do="rank">按均值差筛选</button><button data-do="csv">${icon('download')}数据 CSV</button>${t?`<button class="primary" data-do="report">${icon('book')}导出报告</button>`:''}</div></div>`;
+      <div class="s-actions"><button data-do="rank">按均值差筛选</button><button data-do="csv">${icon('download')}数据 CSV</button>${t?`<button class="primary" data-do="report">${icon('book')}导出报告</button><span id="s-report-notes" role="status"${answerCount(t)?'':' hidden'}>${answerCount(t)?`已加入 ${answerCount(t)} 条回答`:''}</span>`:''}</div></div>`;
     const head=sourceBar+mapping();
     if(!t){out.innerHTML=head+'<div class="s-panel">未找到唯一匹配。请检查拼写或输入人类基因标准符号，可导出未匹配清单。</div>';return}
     document.title=`${t.label} · 基因研究台 | GeneLens`;
@@ -172,7 +172,7 @@ const Study=(()=>{
     const top=tx[0],description=g.id===332?BIRC:g.zh||g.name;
     return `<div class="s-line"><h2>${esc(g.symbol)}</h2>${link(ncbi(g),'Gene '+g.id)}</div>
       <p>${esc(description)}</p>
-      <div class="s-ask-links"><button class="s-link" data-do="ask">${icon('spark')}解读这组结果</button>
+      <div class="s-ask-links">${tab!==0?`<button class="s-link" data-do="ask">${icon('spark')}解读这组结果</button>`:''}
       <button data-do="questions">${icon('list')}全部问题 · ${Questions.catalog({study:context(),targets:[{gene:g,profile}]}).length}</button></div>
       <div class="s-mod"><b>RNA 修饰</b><strong>${modsLabel(t)}</strong>
       ${profile?note(esc(profile.acc)+' · '+(profile.source?'个人记录':'RMBase hg38')):''}
@@ -207,13 +207,13 @@ const Study=(()=>{
   }
   function expression(t){
     const more=t.rows.length>12;
-    return `<h2>${esc(summary(t))}</h2>${t.rows.length?
+    return `<div class="s-line s-expression-heading"><h2>${esc(summary(t))}</h2>${t.g?`<button type="button" class="primary" data-do="ask">${icon('spark')}解读这组结果</button>`:''}</div>
+      <p class="s-limit">${limits()}</p>${t.rows.length?
       note('每个点代表一个样本，竖线代表组均值。均值差 = 该组均值 − 首组均值。每条记录单独定标。')+t.rows.slice(0,12).map(plot).join('')+
       (more?note('图中显示前 12 条，导出数据包含全部记录。'):'')+
       (t.rows.some(r=>r.shared)?note('多重映射的记录也可能来自其他基因，请结合平台注释判断。'):'')+
       `<details><summary>查看每个样本的原值${custom?'':'与质控线索'}</summary>${t.rows.length>60?note('记录较多，请导出 CSV 查看所有数值。'):samples(t)}</details>`:
       note('没匹配到表达值不能当作零表达。可导入其他表达表或查询基因注释。')}
-      <p class="s-limit">${limits()}</p>
       <div class="s-line">${custom?note('数据保留在此页面，刷新即清除。'):note(geoLinks())}<button class="s-link" data-view="2">查文献，写结论 →</button></div>`;
   }
   function table(){
@@ -262,7 +262,7 @@ const Study=(()=>{
       ${paperExample(t)}
       <form id="s-paper"><input aria-label="文献检索关键词" placeholder="英文关键词，可留空" maxlength="100" value="${esc(state?.topic??(id===332?'mitosis':''))}"><button class="primary">查论文</button></form>
       ${note('检索会将标准基因名及关键词发给 Europe PMC，超时或失败时改查 PubMed。勾选题录可加入报告，需自行核对原文。')}
-      <div id="s-papers"></div><h3>记录你的判断</h3>
+      <div id="s-papers"></div><div class="s-line"><h3>记录你的判断</h3><button type="button" data-do="report">${icon('book')}导出报告</button></div>
       <p>${esc(summary(t))}。${limits()}</p>
       <textarea id="s-draft" maxlength="1600" aria-label="个人研究笔记" placeholder="哪条证据支持你的判断？哪些问题还不能回答？">${esc(drafts.get(t.key)||'')}</textarea>
       <div class="s-warn" id="s-warning"></div>${note('笔记随报告导出，仅在本页面保留。提示仅检查用词，不能替代原文核查。')}`;
@@ -287,7 +287,7 @@ const Study=(()=>{
   function bindLiterature(t){
     const id=t.g.id,symbol=t.g.symbol;
     const box=$('s-papers'),form=$('s-paper'),input=form.querySelector('input'),draft=$('s-draft');
-    draft.oninput=()=>{drafts.set(t.key,draft.value);$('s-warning').textContent=caution(draft.value)};
+    draft.oninput=()=>{drafts.set(t.key,draft.value);$('s-warning').textContent=caution(draft.value);updateNoteBadge()};
     draft.oninput();
     function display(){
       const state=paperSearch.get(id)||{},topic=state.topic??input.value;
@@ -394,7 +394,7 @@ const Study=(()=>{
         if(new Blob([field.value]).size>5000000)throw Error('数据超过 5 MB。');
         custom=StudyData.parse(field.value);
       }catch(ex){error.textContent=ex.message;return}
-      drafts.clear();$('panel').close();
+      clearDrafts();$('panel').close();
       go([...custom.records.keys()].slice(0,12).join(' '));
       if(custom.records.size>12)toast('已载入全表，先展示前 12 个标识，可按均值差筛选或指定基因。');
     };
@@ -430,7 +430,7 @@ const Study=(()=>{
   function click(e){
     const b=e.target.closest('button');if(!b)return;
     const d=b.dataset;
-    if(d.set){if(custom)drafts.clear();custom=null;go(d.set);return}
+    if(d.set){if(custom)clearDrafts();custom=null;go(d.set);return}
     if(d.select!==undefined){
       selected=results[+d.select];tab=selected.rows.length?0:1;
       render();$('s-output').scrollIntoView({block:'start'});return;
@@ -442,7 +442,7 @@ const Study=(()=>{
       case 'questions':chat('browse');break;
       case 'import':importTable();break;
       case 'rank':rank();break;
-      case 'reset':custom=null;drafts.clear();go(defaults);break;
+      case 'reset':custom=null;clearDrafts();go(defaults);break;
       case 'csv':csv();break;
       case 'report':report();break;
     }
@@ -457,14 +457,37 @@ const Study=(()=>{
       custom:false,limits:'表达数据来自 GSE61989 的 YAP 干预，不能推断显著性和因果。',sign,source,summary,
       included:[],release:data.release,BIRC};
   }
+  function clearDrafts(){drafts.clear();savedAnswers.clear()}
+  function answerCount(t){
+    const draft=drafts.get(t.key)||'';
+    return [...(savedAnswers.get(t.key)||[])].filter(text=>draft.includes(text)).length;
+  }
+  function updateNoteBadge(){
+    const badge=$('s-report-notes'),count=selected?answerCount(selected):0;
+    if(!badge)return;
+    badge.hidden=!count;
+    badge.textContent=count?`已加入 ${count} 条回答`:'';
+  }
+  function viewReportNotes(){
+    if(!selected?.g)return;
+    $('panel').close();
+    tab=2;
+    render();
+    $('s-draft')?.focus();
+  }
   function saveNote(text){
+    if(!selected?.g)return {message:'请先选择基因',saved:false};
     const prev=drafts.get(selected.key)||'';
-    if(prev.includes(text))return '已在笔记中';
-    const updated=[prev,text].filter(Boolean).join('\n\n');
-    if(updated.length>1600)return '笔记已满，请先精简';
+    const duplicate=prev.includes(text);
+    const updated=duplicate?prev:[prev,text].filter(Boolean).join('\n\n');
+    if(updated.length>1600)return {message:'笔记已满，请先精简',saved:false};
+    if(!savedAnswers.has(selected.key))savedAnswers.set(selected.key,new Set());
+    savedAnswers.get(selected.key).add(text);
     drafts.set(selected.key,updated);
     if($('s-draft')){$('s-draft').value=updated;$('s-draft').oninput()}
-    return '已加入报告笔记';
+    updateNoteBadge();
+    const count=answerCount(selected);
+    return {message:duplicate?`已在笔记中 · ${count} 条回答`:`已加入 · ${count} 条回答`,saved:true};
   }
-  return {open,chat,context,saveNote,resolveForChat,chatRecord,load,referenceContext};
+  return {open,chat,context,saveNote,viewReportNotes,resolveForChat,chatRecord,load,referenceContext};
 })();

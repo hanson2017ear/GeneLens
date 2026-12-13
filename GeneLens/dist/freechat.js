@@ -345,7 +345,15 @@ const FreeChat=(()=>{
       }
       if(b.dataset.fc==='retry')return ask(turn.question,true,{turn});
       if(b.dataset.fc==='continue')return ask('从上一条回答的中断处继续，不要重复已经说过的部分。',true,{turn,more:true});
-      if(b.dataset.fc==='save')return b.textContent=Study.saveNote(turn.answer+'\n（'+turn.tags[0]+'，待核对）');
+      if(b.dataset.fc==='view-report')return Study.viewReportNotes();
+      if(b.dataset.fc==='save'){
+        const result=Study.saveNote(turn.answer+'\n（'+turn.tags[0]+'，待核对）');
+        const tools=b.closest('.answer-tools');
+        tools.querySelector('.fc-note-status').textContent=result.message;
+        tools.querySelector('[data-fc="view-report"]').hidden=!result.saved;
+        if(result.saved)b.textContent='已加入笔记';
+        return;
+      }
       try{await navigator.clipboard.writeText(turn.answer);b.textContent='已复制'}
       catch{field.focus();toast('请直接选中回答复制。')}
     });
@@ -364,7 +372,7 @@ const FreeChat=(()=>{
       <div class="source-links">${t.refLinks.map(([url,label])=>link(url,label)).join('')}</div></details>`:'';
     const warning=t.rejected?`<details class="fc-evidence fc-warning"><summary>模型数字与数据库不符，已显示原始统计。查看模型原文</summary><p>${esc(t.rejected)}</p></details>`:'';
     return `<div class="fc-text">${format(t.answer)}</div>${warning}<div class="answer-meta">${esc(t.tags.join(' · '))}</div>${details}
-      <div class="answer-tools">${!t.failed?button('copy',icon('copy')+'复制'):''}${canSave&&!t.failed?button('save',icon('book')+'加入笔记'):''}${t.truncated?button('continue','继续回答'):''}${button('edit','修改问题')}${button('retry',t.failed?'重试':'重新回答')}</div>`;
+      <div class="answer-tools">${!t.failed?button('copy',icon('copy')+'复制'):''}${canSave&&!t.failed?button('save',icon('book')+'加入笔记')+`<span class="fc-note-status" role="status"></span><button type="button" data-fc="view-report" data-answer="${t.id}" hidden>查看报告笔记</button>`:''}${t.truncated?button('continue','继续回答'):''}${button('edit','修改问题')}${button('retry',t.failed?'重试':'重新回答')}</div>`;
   }
   function updateContext(ctx,ref,turn){
     if(turn.failed)return;
