@@ -40,7 +40,7 @@ const Study=(()=>{
       <h1>基因研究台</h1><p>输入基因、编号或直接提问，比较表达与 RNA 修饰，导出带来源的报告。</p>
       <form id="s-lookup"><div class="s-input">${icon('search')}<input id="s-query" aria-label="输入基因或编号" placeholder="输入一个或一组基因、Gene ID、RefSeq 或 UniProt 编号" autocomplete="off" spellcheck="false" maxlength="2000" required>
       <button class="primary">开始分析</button></div><button type="button" data-do="import">${icon('list')}导入表达表</button></form>
-      <div class="s-examples">试一试 <button data-set="BIRC5">BIRC5</button><button data-set="${cycle}">细胞分裂 · 8 个基因</button><button data-set="BRCA1 BRCA2 RAD51 TP53">DNA 修复</button><button data-set="O15392 NM_001168.3 332">跨库查编号</button></div>
+      <div class="s-examples">${FreeChat.enabled()?`<button class="fc-entry" data-do="free">${icon('spark')}自由提问</button>`:'试一试'} <button data-set="BIRC5">BIRC5</button><button data-set="${cycle}">细胞分裂 · 8 个基因</button><button data-set="BRCA1 BRCA2 RAD51 TP53">DNA 修复</button><button data-set="O15392 NM_001168.3 332">跨库查编号</button></div>
     </div><div id="s-output" aria-live="polite"></div>`;
     root.onclick=click;
     $('s-lookup').onsubmit=e=>{e.preventDefault();submit($('s-query').value)};
@@ -52,7 +52,17 @@ const Study=(()=>{
     lastHash=hash;
   }
   function submit(raw){
-    if(!/[\u4e00-\u9fff?？]|^(what|how|why|compare|which)\b/i.test(raw))return go(raw);
+    const question=/[\u4e00-\u9fff?？]|^(what|how|why|compare|which)\b/i.test(raw);
+    if(FreeChat.enabled()&&(question||FreeChat.isMessage(raw))){
+      // A lowercase list such as "egfr myc gapdh" is still a database query.
+      const tokens=raw.trim().split(/[\s,，;；、]+/);
+      if(!question&&tokens.length<=30&&tokens.every(t=>/^[\w.-]+$/.test(t)&&resolveForChat(t).g))return go(raw);
+      $('s-query').value=entries.map(e=>e.raw).join(', ');
+      if(selected?.g)showGene(selected.g,selected.g.acc||'',false,false);
+      openChat(raw.trim(),false,false,true);
+      return;
+    }
+    if(!question)return go(raw);
     if(raw.length>240)return toast('每个问题最多 240 字，请分开提问。');
     const found=[];
     const words=raw.toUpperCase().match(/[A-Z][A-Z\d_.-]*|\d+/g)||[];
@@ -78,6 +88,29 @@ const Study=(()=>{
     }
     tab=0;run(q);
   }
+  function record(entry,source){
+    const {raw,g}=entry;
+    const lookup=source.records?.has(raw)?raw:g?.symbol.toUpperCase();
+    const matches=source.records?source.records.get(lookup):index.geo.get(g?.id);
+    if(!g&&!matches)return null;
+    const mods=g?allMods(g.id):[];
+    return {key:source.records?lookup:g.id,g,label:g?.symbol||raw,mods,profile:mods.find(m=>m.acc.startsWith('ENSG')),
+      proteins:data.uni[g?.id]||[],ref:data.ref[g?.id]||[],
+      rows:(matches||[]).map(row=>({...row,stats:StudyData.group(row.values,source.sizes)}))};
+  }
+  // A lookup from chat must not replace the visible study, selected table or notes.
+  function resolveForChat(raw){
+    if(index)return StudyData.resolve(raw,index,find,geneById);
+    const hits=find(raw);
+    return hits.length===1?{raw,g:hits[0]}:{raw,issue:hits.length?'对应多个基因':'本地索引未匹配'};
+  }
+  function chatRecord(target,study){
+    const existing=study?.results.find(t=>t.g?.id===target.gene.id);
+    if(existing)return existing;
+    if(!index)return null;
+    const g=target.gene;
+    return record({raw:g.symbol.toUpperCase(),g},study?.cohort||{sizes:[4,4,4]});
+  }
   function run(raw,keep){
     version++;
     const tokens=[...new Set(raw.toUpperCase().split(/[\s,，;；、]+/).filter(Boolean))];
@@ -91,16 +124,8 @@ const Study=(()=>{
     entries=tokens.map(q=>StudyData.resolve(q,index,find,geneById));
     const byKey=new Map();
     for(const entry of entries){
-      const {raw,g}=entry;
-      const lookup=custom?.records.has(raw)?raw:g?.symbol.toUpperCase();
-      const rows=custom?custom.records.get(lookup):index.geo.get(g?.id);
-      if(!g&&!rows)continue;
-      const key=custom?lookup:g.id;
-      if(byKey.has(key))continue;
-      const mods=g?allMods(g.id):[];
-      const profile=mods.find(m=>m.acc.startsWith('ENSG'));
-      byKey.set(key,{key,g,label:g?.symbol||raw,mods,profile,proteins:data.uni[g?.id]||[],ref:data.ref[g?.id]||[],
-        rows:(rows||[]).map(row=>({...row,stats:StudyData.group(row.values,cohort.sizes)}))});
+      const item=record(entry,cohort);
+      if(item&&!byKey.has(item.key))byKey.set(item.key,item);
     }
     results=[...byKey.values()];
     selected=byKey.get(keep)||results[0];
@@ -397,8 +422,9 @@ const Study=(()=>{
     group.onchange=order.onchange=sort;sort();
   }
   function chat(ask=false){
+    if(!selected?.g&&FreeChat.enabled())return openChat();
     if(!selected?.g)return toast('请先选择已匹配的基因。');
-    showGene(selected.g,'',false,false);
+    showGene(selected.g,selected.g.acc||'',false,false);
     openChat(ask===true?'帮我把这组结果写成一段有依据的结论。':'',false,ask==='browse');
   }
   function click(e){
@@ -412,6 +438,7 @@ const Study=(()=>{
     if(d.view!==undefined){tab=+d.view;render();return}
     switch(d.do){
       case 'ask':chat(true);break;
+      case 'free':chat();break;
       case 'questions':chat('browse');break;
       case 'import':importTable();break;
       case 'rank':rank();break;
@@ -423,7 +450,12 @@ const Study=(()=>{
   function context(){
     if(!selected?.g)return null;
     return {selected,cohort,results,custom:!!custom,limits:limits(),sign,source,summary,
-      included:[...included.values()],release:data.release,BIRC,version};
+      included:[...included.values()],release:data.release,BIRC,version,tab};
+  }
+  function referenceContext(items){
+    return {selected:items[0],results:items,cohort:{names:['对照','siYAP #1','siYAP #2'],sizes:[4,4,4],samples:data.samples},
+      custom:false,limits:'表达数据来自 GSE61989 的 YAP 干预，不能推断显著性和因果。',sign,source,summary,
+      included:[],release:data.release,BIRC};
   }
   function saveNote(text){
     const prev=drafts.get(selected.key)||'';
@@ -434,5 +466,5 @@ const Study=(()=>{
     if($('s-draft')){$('s-draft').value=updated;$('s-draft').oninput()}
     return '已加入报告笔记';
   }
-  return {open,chat,context,saveNote};
+  return {open,chat,context,saveNote,resolveForChat,chatRecord,load,referenceContext};
 })();

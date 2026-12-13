@@ -203,9 +203,9 @@ function choose(q,fromLink=false){
   }
   clearTimeout(queryTimer);
   const question=normalizeQuestion(q);
-  if(!fromLink&&/[？?]|[\u4e00-\u9fff]|(?:what is|how many|compare |what does|function of|sites in)/i.test(question)){
+  if(!fromLink&&(/[？?]|[\u4e00-\u9fff]|(?:what is|how many|compare |what does|function of|sites in)/i.test(question)||FreeChat.enabled()&&FreeChat.isMessage(q))){
     $('suggest').hidden=true;
-    openChat(q,true);return;
+    openChat(q,!FreeChat.enabled(),false,true);return;
   }
   const hits=find(q);
   if(hits.length===1){showGene(hits[0],hits[0].acc,true,!fromLink);return}
@@ -235,7 +235,8 @@ function chart({groups,total}){
 }
 function render(){
   const g=gene,saved=stars.includes(g.id),stats=breakdown(profile);
-  $('assistantLabel').textContent=assistantTitle();
+  $('assistantLabel').textContent=FreeChat.enabled()?'问 Qwen3':assistantTitle();
+  $('term').maxLength=FreeChat.enabled()?2000:240;
   if(currentPage==='search')document.title=`${targetText({gene:g,profile})} · 基因功能与 RNA 修饰 | GeneLens`;
   const text=g.zh||g.summary||'暂未收录功能摘要。可在基因详情中联网更新注释，或查看 NCBI Gene 原始记录。';
   const scope=`<select id="scope" aria-label="选择基因或转录本">${profiles.map(p=>`<option value="${p.acc}" ${profile?.acc===p.acc?'selected':''}>${p.acc.startsWith('ENSG')?'基因汇总':p.acc}</option>`).join('')}</select>`;
@@ -265,7 +266,7 @@ function render(){
     </div>
     <section class="card assistant">
       <div class="row"><h2>${icon('spark')}${assistantTitle()}</h2><button class="plain model-switch" data-action="config" title="助手设置">${modelName()} ${icon('down')}</button></div>
-      <form class="ask" id="inlineAsk"><input name="q" aria-label="向${assistantTitle()}提问" placeholder="想了解 ${esc(g.symbol)} 的哪些信息？" required maxlength="240"><button class="primary" aria-label="发送问题">${icon('send')}</button></form>
+      <form class="ask" id="inlineAsk"><input name="q" aria-label="向${assistantTitle()}提问" placeholder="${FreeChat.enabled()?'自由提问，或让我解释这页数据…':'想了解 '+esc(g.symbol)+' 的哪些信息？'}" required maxlength="${FreeChat.enabled()?2000:240}"><button class="primary" aria-label="发送问题">${icon('send')}</button></form>
       ${quickQuestions()}
     </section>`;
   if($('scope'))$('scope').onchange=e=>{
@@ -275,7 +276,7 @@ function render(){
     render();
     $('scope').focus({preventScroll:true});
   };
-  $('inlineAsk').onsubmit=e=>{e.preventDefault();openChat(e.target.q.value)};
+  $('inlineAsk').onsubmit=e=>{e.preventDefault();openChat(e.target.q.value,false,false,true)};
 }
 function compare(){
   const ordered=profiles.map(p=>({p,...breakdown(p)})).sort((a,b)=>Number(b.p.acc.startsWith('ENSG'))-Number(a.p.acc.startsWith('ENSG'))||b.total-a.total);
@@ -489,7 +490,8 @@ function navigate(initial=false){
   });
   if(currentPage==='search'&&db){
     const q=searchParam(location.hash);
-    if(q)choose(q,true);
+    if(route==='assistant'&&!initial)openChat();
+    else if(q)choose(q,true);
     else if(!route&&!initial){
       $('term').value='';
       showGene(geneById(7157),'',false,false);

@@ -4,6 +4,7 @@ let modelMode='auto', localModels={}, conversation, recommended='';
 let explanationDepth='standard';
 const depthLabels={brief:'一句话',standard:'标准',detail:'详细'};
 function setModelStatus(status){
+  FreeChat.setup(status);
   hasLocal=!!status.model;
   localModels=status.models||{};
   recommended=status.recommended||'';
@@ -87,13 +88,13 @@ function config(){
   ];
   const primaryMode=isLocal?`<h3>Qwen3 · 本地模型</h3>
     ${hasLocal?`<div class="engine-bar"><span id="engineState" role="status">正在读取状态…</span><button id="stopModel" type="button" class="tiny-link" disabled>释放内存</button></div>`:''}
-    <p class="engine-note">自动模式在内存允许时优先使用 4B。模型在本机解读功能、理解追问或整理表述，数值由数据库和表达表计算。闲置两分钟后卸载，关闭程序后清空缓存。</p>
+    <p class="engine-note">${FreeChat.enabled()?'手动输入的问题由本机千问直接回答。可参考最近 6 轮对话，自动选择相关页面数据。取消“自动参考本页”后，仅使用问题和对话内容。':'点击问题可以直接核对数据库记录。'}自动模式优先使用 4B，内存紧张时使用轻量版。闲置两分钟后卸载。</p>
     <form id="localModel">${options.map(([key,title,tip])=>`<label class="model-option"><input type="radio" name="mode" value="${key}" ${modelMode===key?'checked':''} ${key!=='auto'&&!localModels[key]?'disabled':''}><span><b>${title}</b><small ${key==='auto'?'id="autoTip"':''}>${tip}</small></span></label>`).join('')}
       ${hasLocal?`<fieldset class="depth"><legend>默认解读长度</legend><div>${Object.entries(depthLabels).map(([key,label])=>`<label><input type="radio" name="depth" value="${key}" ${key===explanationDepth?'checked':''}><span>${label}</span></label>`).join('')}</div></fieldset><small class="note">也可以直接追问“用一句话概括”或“详细讲讲”。</small>`:''}
       <div class="actions"><button class="primary">${hasLocal?'使用本地千问':'使用数据库直查'}</button></div></form>`:
     `<h3>网页版 · 数据库直查</h3>
     <p>在浏览器里直接查询，无需登录或密钥。可以问“TP53 有哪些修饰？”或“哪条转录本位点最多？”。数量和占比由数据库计算。</p>
-    <p>要使用研究台和本地 Qwen3，可${link(latestSource,'下载 Windows 最新源码包')}，解压后依次双击“下载增强模型”和“一键启动”。${link(releases,'旧版离线包')}不含研究台。</p>
+    <p>想自由聊天、改写文字或多轮追问，可${link(latestSource,'下载 Windows 最新源码包')}，解压后依次双击“下载增强模型”和“一键启动”，再点“自由提问”。本机对话由 Qwen3 处理。${link(releases,'旧版离线包')}不含自由对话。</p>
     <h3>本地 Qwen3 4B 示例报告</h3>
     <div class="source-links">${link(publicSite+'examples/TP53.html','TP53 功能与修饰')}${link(publicSite+'examples/compare.html','TP53 与 BRCA1 对比')}</div>
     <form id="localModel"><div class="actions"><button class="primary">${apiKey?'切回数据库直查':'开始提问'}</button></div></form>`;
@@ -123,6 +124,10 @@ function config(){
 }
 function modelChanged(){
   render();
+  if(currentPage==='study'){
+    const entry=document.querySelector('#study .fc-entry');
+    if(entry)entry.hidden=!FreeChat.enabled();
+  }
   if(currentPage==='compare'){pairInsight=null;paintPair();$('panel').close();toast('已切换到'+modelName())}
   else openChat();
 }
@@ -142,29 +147,38 @@ function chatLabel(targets){
   if(oneGene)return targets[0].gene.symbol+' · '+targets.map(t=>t.profile?.acc.startsWith('ENST')?t.profile.acc:'基因汇总').join(' / ');
   return targets.map(({gene:g,profile:p})=>g.symbol+(p?.acc.startsWith('ENST')?' · '+p.acc:'')).join(' / ');
 }
-function nextPrompts(ctx){return Questions.quick(ctx)}
+function nextPrompts(ctx){
+  if(ctx.noRecord)return '';
+  if(FreeChat.enabled()&&(ctx.pageFree||!ctx.turns.length||ctx.turns.at(-1)?.route==='free')){
+    return `<div class="q-tools"><button data-browse type="button" aria-controls="questionMenu">${icon('list')}数据库快捷查询</button><span>Shift + Enter 换行</span></div>`;
+  }
+  return Questions.quick(ctx);
+}
 function abandonPending(){
   const job=conversation?.pending;
   if(job){job.abandoned=true;job.controller.abort()}
 }
-function openChat(q='',reset=false,browse=false){
+function openChat(q='',reset=false,browse=false,typed=false){
   abandonPending();
   const paired=currentPage==='compare'&&pairView;
   const study=currentPage==='study'?Study.context():null;
-  const key=study?'study/'+study.version+'/'+study.selected.g.id+'/'+(study.custom?'mine':'geo')+'/'+study.results.map(t=>t.key).join(','):paired?pairHash(pairView):gene.id+'/'+(profile?.acc||'');
+  const free=FreeChat.enabled(),noRecord=free&&currentPage==='study'&&!study;
+  const key=(apiKey?'online/':free?'local/':'db/')+(noRecord?'none':study?'study/'+study.version+'/'+study.selected.g.id+'/'+(study.custom?'mine':'geo')+'/'+study.results.map(t=>t.key).join(','):paired?pairHash(pairView):gene.id+'/'+(profile?.acc||''));
   const home=paired?pairView.targets.filter((t,i,list)=>list.findIndex(x=>targetID(x)===targetID(t))===i):[{gene,profile}];
-  if(reset||conversation?.key!==key||q&&chatLabel(conversation.targets)!==chatLabel(home))conversation={key,targets:home,turns:[],lastPair:home.length===2?home:undefined,pairFilter:!!paired&&pairView.exclude,pairShare:!!paired&&pairView.share};
+  if(reset||conversation?.key!==key||q&&!typed&&chatLabel(conversation.targets)!==chatLabel(home))conversation={key,targets:home,turns:[],lastPair:home.length===2?home:undefined,pairFilter:!!paired&&pairView.exclude,pairShare:!!paired&&pairView.share,pageFree:noRecord,noRecord};
   const ctx=conversation;
   if(study)ctx.study=study;
   const welcome=paired?`<strong>${home.length===2?'继续对比':'继续查询'} ${esc(home.map(targetText).join(' 和 '))}</strong>已带入当前统计范围，${pairView.exclude?'不含':'包含'} RNA 编辑。可以问“功能有什么区别？”或“m6A 占比差多少？”`:`<strong>想了解 ${esc(gene.symbol)} 的什么信息？</strong>可以问基因功能、比较两个基因，或按位点数查看转录本排名。每条回答都能展开原文，单独导出报告。`;
-  dialog(assistantTitle(),`<div class="chat-title"><span class="pill">${esc(chatLabel(ctx.targets))}</span>
+  dialog(free?'和 Qwen3 对话':assistantTitle(),`<div class="chat-title"><span class="pill">${noRecord?'自由对话':esc(chatLabel(ctx.targets))}</span>
     <button data-action="config" class="plain">${esc(modelName())}</button><button data-action="newChat" class="plain">新对话</button></div>
-    <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${study?ResearchChat.welcome(study):welcome}</div>`}</div>
+    ${free?FreeChat.controls(ctx):''}
+    <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${free?FreeChat.welcome(ctx):study?ResearchChat.welcome(study):welcome}</div>`}</div>
     <div class="quick" id="followups">${nextPrompts(ctx)}</div>
     <div id="questionMenu" hidden></div>
-    <form class="ask" id="chatAsk"><input name="q" placeholder="输入问题，或接着上一条追问…" aria-label="提问" maxlength="240" required autocomplete="off"><button class="primary" aria-label="发送">${icon('send')}</button></form>`,'chat');
+    ${free?FreeChat.composer():`<form class="ask" id="chatAsk"><input name="q" placeholder="输入问题，或接着上一条追问…" aria-label="提问" maxlength="240" required autocomplete="off"><button class="primary" aria-label="发送">${icon('send')}</button></form>`}`,free?'chat free-chat':'chat');
   $('chatAsk').context=ctx;
   Questions.bind(ctx);
+  if(free)FreeChat.bind(ctx);
   if(study)$('messages').onclick=async e=>{
     const button=e.target.closest('.research-copy,.research-save');
     if(!button)return;
@@ -176,16 +190,17 @@ function openChat(q='',reset=false,browse=false){
     const text=[item.firstChild.textContent,...[...item.querySelectorAll('a')].map(a=>a.textContent+' '+a.href)].join('\n');
     try{await navigator.clipboard.writeText(text);button.textContent='已复制'}catch{button.textContent='请选中回答复制'}
   };
-  $('chatAsk').onsubmit=e=>{e.preventDefault();ask(e.target.q.value)};
+  $('chatAsk').onsubmit=e=>{e.preventDefault();ask(e.target.q.value,true)};
   $('messages').scrollTop=$('messages').scrollHeight;
   if(browse)Questions.showMenu(ctx);
-  else if(q)ask(q);else $('chatAsk').q.focus()
+  else if(q)ask(q,typed);else $('chatAsk').q.focus()
 }
 
 
 // Normalize common traditional spellings in questions without changing displayed input.
 const variants={這:'这',個:'个',轉:'转',錄:'录',幾:'几',條:'条',點:'点',飾:'饰',類:'类',別:'别',幹:'干',麼:'么',數:'数',講:'讲',嗎:'吗',從:'从',來:'来',與:'与',裡:'里',兩:'两',釋:'释',對:'对',較:'较',區:'区',單:'单',簡:'简',請:'请',說:'说',佔:'占',種:'种',總:'总',還:'还',編:'编',輯:'辑',體:'体',複:'复',異:'异',後:'后',樣:'样',資:'资',庫:'库',勢:'势',據:'据',隻:'只',為:'为',幫:'帮',見:'见',們:'们',機:'机',組:'组',碼:'码',號:'号',處:'处',結:'结',難:'难',話:'话',變:'变',關:'关',係:'系',統:'统',長:'长',細:'细',寫:'写'};
 Object.assign(variants,{問:'问',題:'题',極:'极',範:'范',圍:'围',實:'实',預:'预',測:'测',審:'审',閱:'阅',應:'应',層:'层',驗:'验',動:'动',準:'准',樣:'样',對:'对',漲:'涨',僅:'仅',換:'换',選:'选',擇:'择',裡:'里',併:'并',況:'况',個:'个',義:'义',麼:'么'});
+Object.assign(variants,{剛:'刚',稱:'称',學:'学',績:'绩',觸:'触',臨:'临',書:'书',會:'会',譯:'译',語:'语',進:'进',腫:'肿',聯:'联',擾:'扰',舉:'举',證:'证',斷:'断',運:'运',淨:'净',潤:'润',縮:'缩',輸:'输',給:'给',補:'补',讓:'让',遺:'遗',傳:'传'});
 const normalizeQuestion=q=>q.trim().normalize('NFKC').replace(/[\u4e00-\u9fff]/g,s=>variants[s]||s).replace(/什麽/g,'什么').replace(/甚么/g,'什么')
   .replace(/[證顯導達構該當讀併檢質義調別標響針顆減驗]/g,c=>({'證':'证','顯':'显','導':'导','達':'达','構':'构','該':'该','當':'当','讀':'读','併':'并','檢':'检','質':'质','義':'义','調':'调','別':'别','標':'标','響':'响','針':'针','顆':'颗','減':'减','驗':'验'}[c]))
   .replaceAll('邊','边').replaceAll('計','计').replaceAll('雙','双').replaceAll('減','减').replaceAll('項','项')
@@ -593,10 +608,12 @@ function turnMarkup(turn,plan,q){
     answerLinks(targets,rankings,plan.route)+
     evidenceHTML(targets,rankings,detail)+`<div class="answer-tools"><button type="button" data-turn="${id}" data-action="copy">${icon('copy')}复制回答</button><button type="button" data-turn="${id}" data-action="report" title="保存可离线打开、打印的 HTML 报告">${icon('download')}导出报告</button></div>`;
 }
-async function ask(question){
+async function ask(question,typed=false,replay=null){
   const form=$('chatAsk'),q=normalizeQuestion(question),send=form.querySelector('button');
   if(!q||send.disabled)return;
-  if(/^(?:我|这里|你)?(?:还)?(?:可以|能)?问(?:些|点)?什么|^(?:还有|有|显示|看看|查看|列出|推荐|打开)?(?:全部|哪些|更多|其他|其它|几个|一些|推荐)?(?:可以问的|能问的|可问的|示例)?问题(?:库)?[？?。!！]?$/.test(q)){
+  const browse=typed&&FreeChat.enabled()?/^(?:打开|查看)?(?:全部问题|问题库|示例问题)[?？。!！]?$/.test(q):
+    /^(?:(?:我|这里|你)?(?:还)?(?:可以|能)?问(?:些|点)?什么(?:问题)?|(?:还有|有|显示|看看|查看|列出|推荐|打开)?(?:全部|哪些|更多|其他|其它|几个|一些|推荐)?(?:可以问的|能问的|可问的|示例)?问题(?:库)?)[？?。!！]?$/.test(q);
+  if(!form.context.noRecord&&browse){
     form.q.value='';Questions.showMenu(form.context);return;
   }
   Questions.hideMenu();
@@ -605,7 +622,7 @@ async function ask(question){
   const job={controller:new AbortController(),abandoned:false};
   ctx.pending=job;
   const user=`<div class="message question">${esc(question.trim())}</div>`;
-  send.disabled=true;form.q.value='';
+  send.disabled=true;if(!replay)form.q.value='';
   feed.insertAdjacentHTML('beforeend',user+'<div class="message answer">正在核对数据库记录…</div>');
   const box=feed.lastElementChild;
   let stopWatching;
@@ -615,6 +632,10 @@ async function ask(question){
   },8000);
   feed.scrollTop=feed.scrollHeight;
   try{
+    if(typed&&FreeChat.enabled()){
+      await FreeChat.run(question.trim(),ctx,job,box,user,form,replay);
+      return;
+    }
     if(ctx.study&&!/诊断|吃什么药|治疗|用药|剂量|处方/.test(q)){
       const studyTurn=await ResearchChat.answer(q,ctx,job,box);
       if(job.abandoned)return;
@@ -625,7 +646,7 @@ async function ask(question){
         if(studyTurn.targets.length===1&&studyTurn.targets[0].g){
           const t=studyTurn.targets[0];ctx.targets=[{gene:t.g,profile:t.profile}];ctx.ranking=undefined;ctx.lastPair=undefined;
         }
-        ctx.turns.push({question:question.trim(),html:user+'<div class="message answer">'+html+'</div>'});
+        ctx.turns.push({question:question.trim(),answer:studyTurn.text,tags:studyTurn.tags,route:'study',studyRef:true,studyKind:studyTurn.kind,refLinks:studyTurn.links,targets:ctx.targets,html:user+'<div class="message answer">'+html+'</div>'});
         if(ctx.turns.length>12){ctx.turns.shift();feed.innerHTML=ctx.turns.map(t=>t.html).join('')}
         if($('chatAsk')===form){
           document.querySelector('.chat-title .pill').textContent=studyTurn.title;

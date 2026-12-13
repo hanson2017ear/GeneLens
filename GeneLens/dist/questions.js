@@ -1,4 +1,4 @@
-// Each suggestion submits the same text as a typed question.
+// Suggestions open a database calculation. Local free text is handled by FreeChat.
 const Questions=(()=>{
   const basic='基因功能',rna='RNA 修饰',tx='转录本',compare='对比';
   const expression='表达变化',samples='样本与分组',protein='编号与蛋白',papers='论文与结论';

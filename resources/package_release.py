@@ -18,13 +18,13 @@ PART_SIZE = 1600 * 1024 * 1024
 BLOCK = 1024 * 1024
 COMMON = (
     '一键启动.cmd', '下载本地模型.cmd', '下载增强模型.cmd', '使用说明与课堂演示.txt',
-    'start.py', 'get_model.py', 'GeneLens-TP53查询报告.html', 'GeneLens-双基因对比报告.html',
+    'start.py', 'local_chat.py', 'get_model.py', 'GeneLens-TP53查询报告.html', 'GeneLens-双基因对比报告.html',
     'resources/GeneLens-QR.png',
 )
 FULL = (
     'README.md', 'build_db.py', 'GeneLens.sqlite', 'resources/check.cjs',
     'resources/build_study.py', 'resources/test_study.cjs',
-    'resources/test_questions.cjs',
+    'resources/test_questions.cjs', 'resources/test_chat.cjs',
     'resources/test_runtime.py', 'resources/human.gz', 'resources/refseq.gz',
     'resources/genes.hg38.tar.gz', 'resources/trans.hg38.tar.gz',
 )

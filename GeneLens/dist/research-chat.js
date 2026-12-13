@@ -201,9 +201,9 @@ general 其他问题或功能和修饰查询
       return {text:txt,label:res.label+(res.cached?' · 缓存':'')};
     }catch{return null}
   }
-  async function answer(q,ctx,job,box){
+  async function answer(q,ctx,job,box,reference=null){
     const s=ctx.study,links=[],tags=[];
-    let kind=intent(q,ctx);
+    let kind=reference?.kind||intent(q,ctx);
     if(!kind)return null;
     if(kind==='uncertain'){
       if(/^[A-Za-z\d._-]+$/.test(q))return null;
@@ -212,7 +212,7 @@ general 其他问题或功能和修饰查询
       if(!result)return null;
       tags.push(result.label+' 识别提问');kind=result.text;
     }
-    const chosen=select(q,s,ctx);
+    const chosen=reference||select(q,s,ctx);
     if(chosen.error)return {kind,text:chosen.error,title:s.selected.label,links,tags:[],targets:[s.selected]};
     const multi=['coverage','directions','modrank','rank'].includes(kind);
     const targets=multi?s.results:chosen.targets,t=targets[0];
@@ -271,8 +271,8 @@ general 其他问题或功能和修饰查询
         lines.unshift(t.rows.length>1?'同一基因名下有多个平台或表内编号。合并会掩盖各记录之间的差异。只有编号和表达值，无法判定差异来自特定转录本、测量噪声还是其他原因。':'当前只有 '+t.rows.length+' 条记录，请先核对每组原值。');
       }
       if(kind==='summary'){
-        box.innerText=lines.join('\n\n')+'\n\n正在核对结论的表述…';
-        const phrasing=targets.length===1?await contextualize(t,s,q,job):null;
+        if(box)box.innerText=lines.join('\n\n')+'\n\n正在核对结论的表述…';
+        const phrasing=!reference&&targets.length===1?await contextualize(t,s,q,job):null;
         if(phrasing){
           tags.push(phrasing.label+' 整理表述');
           lines[0]=t.label+' 的结果显示，'+phrasing.text+'\n'+lines[0].split('\n').slice(1).join('\n');

@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))  # Also works with the isolated Windows Python package.
 from get_model import MODELS
+import local_chat
 WEB = ROOT / 'GeneLens' / 'dist'
 RUNTIME = ROOT / 'runtime'
 BIN = RUNTIME / 'llama-server.exe'
@@ -28,6 +29,8 @@ ADDRESS = '127.0.0.1'
 PORT = 8765
 URL = f'http://{ADDRESS}:{PORT}'
 model_lock = threading.Lock()
+chat_guard = threading.Lock()
+active_chat = None
 process = None
 endpoint = ''
 active_mode = ''
@@ -63,6 +66,14 @@ def idle_stop():
     with model_lock:
         if threading.current_thread() is idle_timer:
             stop_model()
+
+def schedule_idle():
+    global idle_timer
+    if idle_timer:
+        idle_timer.cancel()
+    idle_timer = threading.Timer(IDLE_SECONDS,idle_stop)
+    idle_timer.daemon = True
+    idle_timer.start()
 
 class ModelBusy(Exception):
     pass
@@ -120,7 +131,7 @@ def model_url(mode,deadline):
     endpoint = f'http://{ADDRESS}:{port}'
     process = subprocess.Popen([
         str(BIN), '-m', str(model), '--host', ADDRESS, '--port', str(port),
-        '-c', '4096', '-t', str(min(6,os.cpu_count() or 4)), '-np', '1',
+        '-c', str(local_chat.CONTEXT), '-t', str(min(6,os.cpu_count() or 4)), '-np', '1',
         '-b','256','-ub','128','--cache-ram','0',
         '--reasoning', 'off', '--no-webui', '--offline', '--no-mmproj', '--no-warmup'
     ], cwd=RUNTIME, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -167,9 +178,7 @@ def complete(mode,payload,preference,requested,deadline):
     msg = choice['message']['content']
     if not isinstance(msg,str) or not msg.strip() or choice.get('finish_reason')=='length':
         raise ValueError('模型未返回完整内容。')
-    idle_timer = threading.Timer(IDLE_SECONDS,idle_stop)
-    idle_timer.daemon = True
-    idle_timer.start()
+    schedule_idle()
     answer_cache[key] = msg.strip()
     if len(answer_cache)>CACHE_LIMIT:
         answer_cache.popitem(last=False)
@@ -213,6 +222,84 @@ def infer(query):
     finally:
         operation = ('idle','')
         model_lock.release()
+
+def cancel_chat(rid):
+    # An old tab cannot stop a newer request. During prefill there are no
+    # HTTP chunks to close yet, so interrupt our own inference worker only.
+    with chat_guard:
+        if active_chat is None or rid != active_chat['id']:
+            return False
+        active_chat['stop'].set()
+        proc = active_chat['prefill']
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        return True
+
+def stream_chat(query,emit):
+    global active_chat,operation
+    chat = local_chat.validate(query)
+    preference = query.get('mode','auto')
+    if preference not in ('lite','plus','auto'):
+        raise ValueError('未知的本地模型。')
+    if not model_lock.acquire(timeout=4):
+        raise ModelBusy('模型仍在处理上一条消息，请稍后重试。')
+    job = {'id':chat['requestId'],'stop':threading.Event(),'prefill':None}
+    deadline = time.monotonic()+180
+    try:
+        with chat_guard:
+            active_chat = job
+        status = model_status()
+        selected = status['recommended'] if preference=='auto' else preference
+        if selected not in status['models']:
+            raise ValueError('未找到本地模型，请先下载或切换到自动模式。')
+        options = [selected]
+        if selected == 'plus' and 'lite' in status['models']:
+            options.append('lite')
+        for current in options:
+            if job['stop'].is_set():
+                return
+            operation = ('loading',current)
+            emit({'type':'start','mode':current,'label':MODELS[current][0],'fallback':current!=selected})
+            started = False
+            try:
+                base = model_url(current,deadline)
+                if job['stop'].is_set():
+                    return
+                operation = ('generating',current)
+                with chat_guard:
+                    job['prefill'] = process
+                for packet in local_chat.stream(local,base,MODELS[current][2],chat,deadline,job['stop']):
+                    if job['stop'].is_set():
+                        return
+                    if not started and packet['type']=='text':
+                        with chat_guard:
+                            job['prefill'] = None
+                        started = True
+                    emit(packet)
+                return
+            except (OSError,HTTPException,ValueError,KeyError,IndexError,TypeError):
+                if job['stop'].is_set():
+                    return
+                stop_model()
+                # Never splice text from a second model onto a partial answer.
+                if started or current==options[-1] or time.monotonic()>=deadline:
+                    raise
+            finally:
+                with chat_guard:
+                    job['prefill'] = None
+    finally:
+        with chat_guard:
+            active_chat = None
+        operation = ('idle','')
+        if process is not None:
+            schedule_idle()
+        model_lock.release()
+
+class ClientGone(Exception):
+    pass
 
 def refresh(gene_id):
     if not re.fullmatch(r'[1-9]\d{0,11}',str(gene_id)):
@@ -273,17 +360,42 @@ class Handler(SimpleHTTPRequestHandler):
         if self.headers.get('Host') != f'{ADDRESS}:{PORT}':
             return self.send_error(403)
         if self.path=='/api/status':
-            return self.json_out({'app':'GeneLens',**model_status(),'edits':saved()})
+            return self.json_out({'app':'GeneLens','freeChat':True,**model_status(),'edits':saved()})
         if self.path=='/api/model/status':
             return self.json_out(model_status())
         if urllib.parse.urlsplit(self.path).path not in (
             '/', '/index.html', '/app.js', '/assistant.js', '/compare.js', '/report.js',
             '/style.css', '/genes.gz', '/helix.png', '/sql-wasm.js', '/sql-wasm.wasm',
             '/logo.svg', '/LICENSE', '/analysis.js', '/study.js', '/research-chat.js', '/study.css', '/study-data.gz',
-            '/questions.js'
+            '/questions.js', '/freechat.js', '/freechat.css'
         ):
             return self.send_error(404)
         super().do_GET()
+
+    def chat_out(self,query):
+        self.send_response(200)
+        self.send_header('Content-Type','application/x-ndjson; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Connection','close')
+        self.end_headers()
+        self.close_connection = True
+        def write(packet):
+            try:
+                self.wfile.write(json.dumps(packet,ensure_ascii=False).encode()+b'\n')
+                self.wfile.flush()
+            except OSError as exc:
+                raise ClientGone from exc
+        try:
+            try:
+                stream_chat(query,write)
+            except (ModelBusy,ValueError) as exc:
+                write({'type':'error','message':str(exc)[:150]})
+            except TimeoutError:
+                write({'type':'error','message':'回答超时。可以分段提问，或切换轻量模型。'})
+            except (OSError,HTTPException,KeyError,TypeError,IndexError):
+                write({'type':'error','message':'本地模型连接中断，请重试。'})
+        except ClientGone:
+            pass
 
     def do_POST(self):
         if (self.headers.get('Host')!=f'{ADDRESS}:{PORT}' or self.headers.get('Origin',URL)!=URL
@@ -291,11 +403,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers.get('Content-Length','0'))
-            if not 0 < size <= 30000:
+            if not 0 < size <= (88000 if self.path=='/api/chat' else 30000):
                 return self.send_error(413)
             query = json.loads(self.rfile.read(size))
             if not isinstance(query,dict):
                 raise ValueError('无效的请求。')
+            if self.path=='/api/chat':
+                return self.chat_out(query)
+            if self.path=='/api/chat/cancel':
+                return self.json_out({'ok':cancel_chat(query.get('requestId'))})
             if self.path=='/api/model':
                 return self.json_out(infer(query))
             if self.path=='/api/model/stop':
