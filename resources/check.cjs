@@ -14,6 +14,7 @@ const run=code=>vm.runInContext(code,ctx);
   ctx.seedDb=new SQL.Database(bytes);
   run(fs.readFileSync('GeneLens/dist/report.js','utf8'));
   run(fs.readFileSync('GeneLens/dist/assistant.js','utf8'));
+  run(fs.readFileSync('GeneLens/dist/questions.js','utf8'));
   run(fs.readFileSync('GeneLens/dist/compare.js','utf8'));
   run(fs.readFileSync('GeneLens/dist/app.js','utf8').replace(/\bboot\(\);\s*$/,''));
   // The same loader must accept a .gz download and browser-decompressed responses.

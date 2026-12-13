@@ -147,7 +147,8 @@ const Study=(()=>{
     const top=tx[0],description=g.id===332?BIRC:g.zh||g.name;
     return `<div class="s-line"><h2>${esc(g.symbol)}</h2>${link(ncbi(g),'Gene '+g.id)}</div>
       <p>${esc(description)}</p>
-      <button class="s-link" data-do="ask">${icon('spark')}解读这组结果</button>
+      <div class="s-ask-links"><button class="s-link" data-do="ask">${icon('spark')}解读这组结果</button>
+      <button data-do="questions">${icon('list')}全部问题 · ${Questions.catalog({study:context(),targets:[{gene:g,profile}]}).length}</button></div>
       <div class="s-mod"><b>RNA 修饰</b><strong>${modsLabel(t)}</strong>
       ${profile?note(esc(profile.acc)+' · '+(profile.source?'个人记录':'RMBase hg38')):''}
       ${top?`<p>${tx.length} 条转录本中，记录最多的为 <a href="${recordHash(g,top)}">${esc(top.acc)}</a>（${fmt(breakdown(top).total)} 条）。</p>`:''}
@@ -398,7 +399,7 @@ const Study=(()=>{
   function chat(ask=false){
     if(!selected?.g)return toast('请先选择已匹配的基因。');
     showGene(selected.g,'',false,false);
-    openChat(ask?'帮我把这组结果写成一段有依据的结论。':'',ask);
+    openChat(ask===true?'帮我把这组结果写成一段有依据的结论。':'',false,ask==='browse');
   }
   function click(e){
     const b=e.target.closest('button');if(!b)return;
@@ -411,6 +412,7 @@ const Study=(()=>{
     if(d.view!==undefined){tab=+d.view;render();return}
     switch(d.do){
       case 'ask':chat(true);break;
+      case 'questions':chat('browse');break;
       case 'import':importTable();break;
       case 'rank':rank();break;
       case 'reset':custom=null;drafts.clear();go(defaults);break;

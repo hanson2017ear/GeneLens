@@ -98,6 +98,10 @@ function sourceList(targets,rankings=[],route='source'){
     if(mods&&route!=='transcripts'&&p?.source)add(personalURL(p.source),'个人来源 · '+(isTranscript(p)?p.acc:g.symbol));
   }
   const records=route==='transcripts'?rankings.flatMap(r=>r.rows):targets.map(t=>t.profile);
+  if(route==='txsum'){
+    add(refs.geneMods,'RMBase · 基因表');add(refs.txMods,'RMBase · 转录本表');
+    for(const {gene:g} of targets)for(const p of allMods(g.id))if(p.source)add(personalURL(p.source),'个人来源 · '+p.acc);
+  }
   for(const r of rankings)for(const {p} of r.visible)if(p.source)add(personalURL(p.source),'个人来源 · '+p.acc);
   if(functions&&targets.some(({gene:g})=>g.summary&&!g.synced))add(refs.refseq,'RefSeq');
   if(functions&&targets.some(({gene:g})=>g.id===332&&!g.synced))add('https://www.uniprot.org/uniprotkb/O15392/entry','UniProt O15392');
@@ -285,7 +289,7 @@ function compare(){
   $('saveComparison').onclick=()=>saveCsv([['基因','Gene ID','范围编号','位点总数',...types.map(t=>t[1]),'来源',...sourceHeaders],...ordered.map(({p,total})=>[gene.symbol,gene.id,p.acc,total,...types.map(([k])=>p[k]),p.source||'RMBase v3.0 hg38',...sourceCells(gene,p)])],gene.symbol+'_转录本比较.csv')
 }
 function quickQuestions(){
-  return `<div class="quick">${['生成功能与修饰小结','哪条转录本位点最多？','比较 BRCA1 和 BRCA2 的功能'].map(q=>`<button data-q="${q}">${q}</button>`).join('')}</div>`
+  return `<div class="quick"><button data-q="生成一份功能与修饰小结。">功能与修饰</button><button data-q="哪条转录本的修饰位点最多？">转录本排名</button><button data-action="browseQuestions">${icon('list')}全部问题</button></div>`
 }
 function detail(){
   dialog('基因详情',`<div class="article">
@@ -546,7 +550,7 @@ function bind(){
     }
     if(d.q)return btn.closest('dialog')?ask(d.q):openChat(d.q);
     const actions={
-      chat:()=>currentPage==='study'?Study.chat():openChat(),config,newChat:()=>openChat('',true),originalOnly:()=>conversation?.pending?.controller.abort(),
+      chat:()=>currentPage==='study'?Study.chat():openChat(),browseQuestions:()=>openChat('',false,true),config,newChat:()=>openChat('',true),originalOnly:()=>conversation?.pending?.controller.abort(),
       toCompare:()=>location.hash=pairHash(initialPair()),
       jump:()=>{$('modifications').focus({preventScroll:true});$('modifications').scrollIntoView({block:'start'})},
       search:()=>location.hash='search',back:()=>showGene(gene,profile?.acc),

@@ -279,7 +279,8 @@ class Handler(SimpleHTTPRequestHandler):
         if urllib.parse.urlsplit(self.path).path not in (
             '/', '/index.html', '/app.js', '/assistant.js', '/compare.js', '/report.js',
             '/style.css', '/genes.gz', '/helix.png', '/sql-wasm.js', '/sql-wasm.wasm',
-            '/logo.svg', '/LICENSE', '/analysis.js', '/study.js', '/research-chat.js', '/study.css', '/study-data.gz'
+            '/logo.svg', '/LICENSE', '/analysis.js', '/study.js', '/research-chat.js', '/study.css', '/study-data.gz',
+            '/questions.js'
         ):
             return self.send_error(404)
         super().do_GET()

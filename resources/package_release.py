@@ -24,6 +24,7 @@ COMMON = (
 FULL = (
     'README.md', 'build_db.py', 'GeneLens.sqlite', 'resources/check.cjs',
     'resources/build_study.py', 'resources/test_study.cjs',
+    'resources/test_questions.cjs',
     'resources/test_runtime.py', 'resources/human.gz', 'resources/refseq.gz',
     'resources/genes.hg38.tar.gz', 'resources/trans.hg38.tar.gz',
 )

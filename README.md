@@ -10,6 +10,8 @@
 
 ## 研究台
 
+点“全部问题”可按主题筛选，也可直接搜索“中位数”“转录本”“m6A”等。问题随当前基因、比较对象和表达表变化。“换一批”会替换对话下方的三条建议。想自己提问时，直接输入即可。内置 BIRC5 示例可依次询问“各条表达记录的变化方向一致吗”“各组表达值的中位数是多少”“均值有差异就代表统计显著吗”。
+
 打开 [BIRC5 示例](https://hanson2017ear.github.io/GeneLens/#study?q=BIRC5) 或 [细胞分裂相关基因对照](https://hanson2017ear.github.io/GeneLens/#study?q=BIRC5+AURKB+CDCA8+INCENP+CCNB1+CDK1+MKI67+YAP1)，可直接问“哪条记录下降最多”“那第二条呢”“能证明分裂异常吗”。每条平台记录分别计算，RNA 修饰沿用 RMBase 的基因级汇总。报告可离线查看或打印，CSV 保留每个样本的原值。笔记和导入表只在当前页面保留，刷新前请先导出。
 
 - [GSE61989](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989) 收录 12 个样本、28,549 条矩阵记录。按 [GPL6244](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244) 的 Gene ID 关联。均值差按原尺度计算，各组减首组，未做显著性检验。跨基因映射单独提示，按差值筛选时排除。

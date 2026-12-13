@@ -142,28 +142,12 @@ function chatLabel(targets){
   if(oneGene)return targets[0].gene.symbol+' · '+targets.map(t=>t.profile?.acc.startsWith('ENST')?t.profile.acc:'基因汇总').join(' / ');
   return targets.map(({gene:g,profile:p})=>g.symbol+(p?.acc.startsWith('ENST')?' · '+p.acc:'')).join(' / ');
 }
-function nextPrompts(ctx){
-  if(ctx.study&&(!ctx.route||ctx.route==='study'))return ResearchChat.suggestions(ctx);
-  const pair=ctx.targets.length===2;
-  const tx=ctx.targets[0].profile?.acc.startsWith('ENST');
-  const same=pair&&ctx.targets[0].gene.id===ctx.targets[1].gene.id;
-  const returnGene=['基因汇总','回到基因汇总有多少条位点？'];
-  const ranking=['转录本排名','哪条转录本的位点最多？'];
-  const compare=['比较基因','比较 BRCA1 和 BRCA2 的功能'];
-  const prompts=pair&&!ctx.route?[['差异最大','哪类修饰的差异最大？'],['共同类别','两边共同收录哪些修饰？'],same?returnGene:['功能对比','功能有什么区别？']]:
-    ctx.route==='matrix'?[['比较占比','哪类修饰的占比差异最大？'],['比较数量','哪类修饰的位点数差异最大？'],['共同类别','两边共同收录哪些修饰？']]:
-    ctx.route==='transcripts'&&ctx.ranking?.visible?.length?
-    [['首条 m6A','第一条有多少个 m6A？'],ctx.ranking.list.length>1?['对比前两条','比较第一条和第二条的总位点数']:returnGene,['数据来源','查看数据来源']]:
-    ctx.route==='function'?[answerDepth(ctx.lastQuestion||'')==='brief'?['详细讲讲','详细讲讲它的功能']:['一句话概括','用一句话概括'],['修饰分布','有哪些 RNA 修饰？'],['核对来源','依据是什么？']]:
-    ctx.route==='sites'||ctx.route==='both'?[ctx.exclude?['含 RNA 编辑','算上 RNA 编辑后总共有多少条修饰记录？']:['排除编辑','去掉 RNA 编辑后还有多少？'],['m6A 占比','m6A 占比呢？'],same?returnGene:pair?['功能对比','功能有什么区别？']:tx?returnGene:ranking]:
-    [['功能与修饰','生成功能与修饰小结'],ranking,compare];
-  return prompts.map(([label,q])=>`<button title="${esc(q)}" data-q="${esc(q)}">${label}</button>`).join('');
-}
+function nextPrompts(ctx){return Questions.quick(ctx)}
 function abandonPending(){
   const job=conversation?.pending;
   if(job){job.abandoned=true;job.controller.abort()}
 }
-function openChat(q='',reset=false){
+function openChat(q='',reset=false,browse=false){
   abandonPending();
   const paired=currentPage==='compare'&&pairView;
   const study=currentPage==='study'?Study.context():null;
@@ -177,8 +161,10 @@ function openChat(q='',reset=false){
     <button data-action="config" class="plain">${esc(modelName())}</button><button data-action="newChat" class="plain">新对话</button></div>
     <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${study?ResearchChat.welcome(study):welcome}</div>`}</div>
     <div class="quick" id="followups">${nextPrompts(ctx)}</div>
+    <div id="questionMenu" hidden></div>
     <form class="ask" id="chatAsk"><input name="q" placeholder="输入问题，或接着上一条追问…" aria-label="提问" maxlength="240" required autocomplete="off"><button class="primary" aria-label="发送">${icon('send')}</button></form>`,'chat');
   $('chatAsk').context=ctx;
+  Questions.bind(ctx);
   if(study)$('messages').onclick=async e=>{
     const button=e.target.closest('.research-copy,.research-save');
     if(!button)return;
@@ -192,13 +178,15 @@ function openChat(q='',reset=false){
   };
   $('chatAsk').onsubmit=e=>{e.preventDefault();ask(e.target.q.value)};
   $('messages').scrollTop=$('messages').scrollHeight;
-  if(q)ask(q);else $('chatAsk').q.focus()
+  if(browse)Questions.showMenu(ctx);
+  else if(q)ask(q);else $('chatAsk').q.focus()
 }
 
 
 // Normalize common traditional spellings in questions without changing displayed input.
 const variants={這:'这',個:'个',轉:'转',錄:'录',幾:'几',條:'条',點:'点',飾:'饰',類:'类',別:'别',幹:'干',麼:'么',數:'数',講:'讲',嗎:'吗',從:'从',來:'来',與:'与',裡:'里',兩:'两',釋:'释',對:'对',較:'较',區:'区',單:'单',簡:'简',請:'请',說:'说',佔:'占',種:'种',總:'总',還:'还',編:'编',輯:'辑',體:'体',複:'复',異:'异',後:'后',樣:'样',資:'资',庫:'库',勢:'势',據:'据',隻:'只',為:'为',幫:'帮',見:'见',們:'们',機:'机',組:'组',碼:'码',號:'号',處:'处',結:'结',難:'难',話:'话',變:'变',關:'关',係:'系',統:'统',長:'长',細:'细',寫:'写'};
-const normalizeQuestion=q=>q.trim().normalize('NFKC').replace(/[\u4e00-\u9fff]/g,s=>variants[s]||s).replace(/什麽/g,'什么')
+Object.assign(variants,{問:'问',題:'题',極:'极',範:'范',圍:'围',實:'实',預:'预',測:'测',審:'审',閱:'阅',應:'应',層:'层',驗:'验',動:'动',準:'准',樣:'样',對:'对',漲:'涨',僅:'仅',換:'换',選:'选',擇:'择',裡:'里',併:'并',況:'况',個:'个',義:'义',麼:'么'});
+const normalizeQuestion=q=>q.trim().normalize('NFKC').replace(/[\u4e00-\u9fff]/g,s=>variants[s]||s).replace(/什麽/g,'什么').replace(/甚么/g,'什么')
   .replace(/[證顯導達構該當讀併檢質義調別標響針顆減驗]/g,c=>({'證':'证','顯':'显','導':'导','達':'达','構':'构','該':'该','當':'当','讀':'读','併':'并','檢':'检','質':'质','義':'义','調':'调','別':'别','標':'标','響':'响','針':'针','顆':'颗','減':'减','驗':'验'}[c]))
   .replaceAll('邊','边').replaceAll('計','计').replaceAll('雙','双').replaceAll('減','减').replaceAll('項','项')
   .replaceAll('細','细').replaceAll('詳','详').replaceAll('說','说').replaceAll('開','开').replaceAll('話','话').replaceAll('編','编').replaceAll('碼','码').replaceAll('產','产')
@@ -264,7 +252,7 @@ function resolveTargets(q,ctx){
   if(hits.length>2)throw Error('一次可以比较两条记录，请只保留两个基因或转录本编号。');
   const forceGene=/基因汇总|整个基因|基因层面|回到基因|全基因/.test(q);
   const selected=hits.length?hits:before.map(t=>({gene:t.gene,acc:t.profile?.acc}));
-  const compareScope=forceGene&&selected.length===1&&selected[0].acc?.startsWith('ENST')&&
+  const compareScope=forceGene&&selected.length===1&&selected[0].acc?.startsWith('ENST')&&!/转录本.*(?:合计|加起来|总和|相加后)/.test(q)&&
     /相比|对比|比较|比一比|差多少|相差|哪个多|哪个少/.test(q)&&!/回到|切回/.test(q);
   if(compareScope)selected.push({gene:selected[0].gene,acc:''});
   const targets=selected.map(({gene:g,acc})=>{
@@ -296,7 +284,8 @@ function planQuestion(q,ctx,targets,explicit,fromRank=false,pairReference=false)
   const counts=/位点|最多|最少|更多|哪个多|哪个少|多少|几种|几类|数量|几[个条]|排行|占比|比例|修饰|编辑|modifications?|sites?|how many/i.test(q)||hints.length>0;
   const rankRequest=/哪(?:一个|一条|个|条|些)(?:RNA\s*)?转录本|几条转录本|多少[条个]?(?:转录本|种转录本)|转录本数|有几种转录本|how many transcripts|转录本.{0,16}(?:排行|排名|位点最多|位点最少)|(?:最多|最少).{0,10}转录本|排名|排行|前\s*(?:\d+|[一二两三四五六七八九十几])\s*(?:条|名|个)?(?:转录本)?/i.test(q);
   const matrixFollowup=ctx.route==='matrix'&&/^(?:那|再|改成|改为|看|比较|按|只看)?\s*(?:占比|比例|百分比|数量|位点数|记录数|(?:算上|包含|排除|去掉|不含)\s*(?:RNA\s*)?编辑)\s*(?:后|比较)?(?:呢|吗|看看)?[？?。!！]?$/i.test(q);
-  if(pair&&!hints.some(t=>t[0]!=='editing')&&(matrixFollowup||/差异最大|差距最大|差别最大|相差最大|差得最多|共同收录|共同.{0,5}修饰|都有哪[些几]|两边.*都有|对比表|对照表|每种修饰.*差|各类修饰.*差|回到对比|继续对比/.test(q)))route='matrix';
+  if(/转录本.*(?:合计|加起来|总和|相加后)/.test(q)&&/相差|差多少|几条|多少条/.test(q))route='txsum';
+  else if(pair&&!hints.some(t=>t[0]!=='editing')&&(matrixFollowup||/差异最大|差距最大|差别最大|相差最大|差得最多|共同收录|共同.{0,5}修饰|都有哪[些几]|两边.*都有|对比表|对照表|每种修饰.*差|各类修饰.*差|回到对比|继续对比/.test(q)))route='matrix';
   else if(/查询报告|整理.{0,6}报告|汇总.{0,8}(功能|修饰)|做个报告|生成.{0,8}(报告|小结)|综合介绍|功能和修饰概览/.test(q))route='both';
   else if(/来源|出处|出自|依据|哪[个里]数据库|数据从|文献|可信|参考资料|证据|链接|连结|网址|原始数据|参考论文|\b(?:DOI|PMID|URL)\b/i.test(q))route='source';
   else if(/别名|又叫|染色体|位于哪里|基因位置|全名|全称|基因类型|编号是什么|gene\s*id\s*(是多少|是什么)|ensembl\s*(编号|id|是什么)/i.test(q))route='identity';
@@ -543,6 +532,15 @@ function collectFacts(q,targets,plan){
   const parts=[],tags=[],rankings=[];
   let matrix;
   switch(plan.route){
+    case 'txsum':
+      for(const {gene:g} of targets){
+        const all=allMods(g.id),tx=all.filter(isTranscript),base=all.find(p=>p.acc.startsWith('ENSG'));
+        if(!tx.length||!base){parts.push(g.symbol+' 缺少转录本或基因汇总，无法计算两者差值。');continue}
+        const sum=tx.reduce((n,p)=>n+breakdown(p).total,0),total=breakdown(base).total;
+        parts.push(`${g.symbol} 的 ${tx.length} 条转录本逐条相加为 ${fmt(sum)} 条，基因汇总为 ${fmt(total)} 条，相差 ${fmt(Math.abs(sum-total))} 条。均含 RNA 编辑。${all.some(p=>p.source)?'含个人更新。':''}`);
+      }
+      parts.push('不同转录本可能共享位点。差值不能用来推算重复位点的个数，报告基因总数时应采用基因汇总。');
+      tags.push('基因与转录本统计');break;
     case 'matrix':{
       matrix=pairData({targets,share:plan.share,exclude:plan.exclude});
       const shared=matrix.rows.filter(r=>r.gap!==null).map(r=>r.label);
@@ -598,7 +596,12 @@ function turnMarkup(turn,plan,q){
 async function ask(question){
   const form=$('chatAsk'),q=normalizeQuestion(question),send=form.querySelector('button');
   if(!q||send.disabled)return;
+  if(/^(?:我|这里|你)?(?:还)?(?:可以|能)?问(?:些|点)?什么|^(?:还有|有|显示|看看|查看|列出|推荐|打开)?(?:全部|哪些|更多|其他|其它|几个|一些|推荐)?(?:可以问的|能问的|可问的|示例)?问题(?:库)?[？?。!！]?$/.test(q)){
+    form.q.value='';Questions.showMenu(form.context);return;
+  }
+  Questions.hideMenu();
   const ctx=form.context,feed=$('messages');
+  ctx.promptOffset=0;
   const job={controller:new AbortController(),abandoned:false};
   ctx.pending=job;
   const user=`<div class="message question">${esc(question.trim())}</div>`;
@@ -622,7 +625,7 @@ async function ask(question){
         if(studyTurn.targets.length===1&&studyTurn.targets[0].g){
           const t=studyTurn.targets[0];ctx.targets=[{gene:t.g,profile:t.profile}];ctx.ranking=undefined;ctx.lastPair=undefined;
         }
-        ctx.turns.push({html:user+'<div class="message answer">'+html+'</div>'});
+        ctx.turns.push({question:question.trim(),html:user+'<div class="message answer">'+html+'</div>'});
         if(ctx.turns.length>12){ctx.turns.shift();feed.innerHTML=ctx.turns.map(t=>t.html).join('')}
         if($('chatAsk')===form){
           document.querySelector('.chat-title .pill').textContent=studyTurn.title;
@@ -635,7 +638,7 @@ async function ask(question){
     const {explicit,fromRank,pairReference}=resolved;
     let {targets}=resolved;
     const plan=planQuestion(q,ctx,targets,explicit,fromRank,pairReference);
-    if(plan.route==='transcripts'){
+    if(plan.route==='transcripts'||plan.route==='txsum'){
       targets=targets.filter((t,i,list)=>list.findIndex(x=>x.gene.id===t.gene.id)===i)
         .map(({gene:g})=>({gene:g,profile:allMods(g.id).find(p=>p.acc.startsWith('ENSG'))}));
       plan.pair=targets.length===2;
@@ -671,7 +674,7 @@ async function ask(question){
     }
     if(classifier)tags.push(classifier);
     if(!parts.length){
-      box.textContent='可以问我人类基因的功能、RNA 修饰数量和数据来源。试试“TP53 和 BRCA1 哪个 m6A 位点更多？”';return;
+      box.textContent='我还没匹配到这个问题。可以换种说法，或点下方“全部问题”按主题选择。';return;
     }
     if(route!=='source'&&route!=='scope'){
       if(explicit&&!pairReference||/编辑/.test(q))ctx.pairFilter=false;
