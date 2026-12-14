@@ -8,19 +8,19 @@
   <title>GeneLens · 基因与 RNA 修饰数据库</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="genes.gz" as="fetch" crossorigin>
-  <link rel="stylesheet" href="style.css?v=1.1.0">
-  <link rel="stylesheet" href="study.css?v=13">
-  <link rel="stylesheet" href="freechat.css?v=14">
+  <link rel="stylesheet" href="style.css?v=20261214-ux">
+  <link rel="stylesheet" href="study.css?v=20261214-ux">
+  <link rel="stylesheet" href="freechat.css?v=20261214-ux">
   <script src="sql-wasm.js" defer></script>
-  <script src="report.js?v=20261211sources" defer></script>
+  <script src="report.js?v=20261214-ux" defer></script>
   <script src="questions.js?v=14" defer></script>
-  <script src="freechat.js?v=14" defer></script>
-  <script src="assistant.js?v=1.2.0" defer></script>
-  <script src="research-chat.js?v=14" defer></script>
-  <script src="compare.js?v=1.1.0" defer></script>
+  <script src="freechat.js?v=20261214-ux" defer></script>
+  <script src="assistant.js?v=20261214-ux" defer></script>
+  <script src="research-chat.js?v=20261214-ux" defer></script>
+  <script src="compare.js?v=20261214-ux" defer></script>
   <script src="analysis.js?v=12" defer></script>
-  <script src="study.js?v=14" defer></script>
-  <script src="app.js?v=1.2.0" defer></script>
+  <script src="study.js?v=20261214-ux" defer></script>
+  <script src="app.js?v=20261214-ux" defer></script>
 </head>
 <body>
 <header>
@@ -45,14 +45,14 @@
     <div class="hero">
       <div class="intro">
         <h1>基因功能与 RNA 修饰查询</h1>
-        <p>检索人类基因功能，查看不同转录本的 RNA 修饰类型与位点数。</p>
+        <p>查基因功能和 RNA 修饰，比较不同转录本的修饰类型与位点数。</p>
         <form id="lookup" autocomplete="off" role="search">
           <div class="searchbar">
             <i data-i="search"></i>
             <input id="term" type="search" aria-label="基因符号、别名、编号或问题" placeholder="基因名、编号或问题" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="240" required>
             <button class="primary" id="searchBtn" disabled>查询</button>
           </div>
-          <div id="suggest" hidden></div>
+          <div class="gene-options" id="suggest" hidden></div>
         </form>
         <div class="examples"><span>常用基因</span><button>TP53</button><button>BRCA1</button><button>EGFR</button><button>MYC</button><button>MALAT1</button></div>
       </div>
@@ -72,7 +72,7 @@
   <section id="sources" hidden></section>
   <footer><span>GeneLens · 人类基因与 RNA 修饰数据库</span><div class="source-links" id="footerSources"></div></footer>
 </main>
-<dialog id="panel"><div class="dialogHead"><h2 id="panelTitle"></h2><button class="icon-btn" data-action="close" aria-label="关闭"><i data-i="x"></i></button></div><div id="panelBody"></div></dialog>
+<dialog id="panel" aria-labelledby="panelTitle"><div class="dialogHead"><h2 id="panelTitle"></h2><button class="icon-btn" data-action="close" aria-label="关闭"><i data-i="x"></i></button></div><div id="panelBody"></div></dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

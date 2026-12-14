@@ -159,6 +159,46 @@ function abandonPending(){
   const job=conversation?.pending;
   if(job){job.abandoned=true;job.controller.abort()}
 }
+function answerBasis(){
+  if(FreeChat.enabled())return '手动提问由本机 Qwen3 生成回答，可参考本页数据。快捷查询按规则查库计算。';
+  if(apiKey||hasLocal)return `统计按规则查库计算，部分解读由${apiKey?'在线 DeepSeek':'本机 Qwen3'} 生成。`;
+  return '按问题中的关键词和规则检索本站数据，统计结果由浏览器计算。';
+}
+// Study answers and local model answers share the same per-gene report draft.
+function noteActions(id){
+  return `<button type="button" class="research-save" data-note-id="${id}">${icon('book')}加入报告笔记</button>
+    <span class="research-note-status" role="status"></span>
+    <button type="button" class="research-view-report" hidden>查看报告笔记</button>`;
+}
+function noteText(turn){
+  const source=turn.route==='free'?turn.tags[0]:turn.tags.join(' · ');
+  const rows=turn.reference?.directions;
+  const check=rows?.length?'原表核对\n'+rows.join('\n')+'\n\n本机模型解读\n':'';
+  return check+turn.answer.replace(/\r\n?/g,'\n')+'\n（'+source+'，待核对）';
+}
+function refreshNoteActions(ctx,clicked,error=''){
+  if(!ctx.study||!$('messages')?.querySelectorAll)return;
+  const notes=Study.savedNotes();
+  for(const button of $('messages').querySelectorAll('[data-note-id]')){
+    const turn=ctx.turns.find(t=>t.id===Number(button.dataset.noteId));
+    if(!turn)continue;
+    const saved=notes.includes(noteText(turn)),tools=button.closest('.answer-tools');
+    const status=tools.querySelector('.research-note-status'),view=tools.querySelector('.research-view-report');
+    const text=saved?`已加入 · 共 ${notes.length} 条回答`:button===clicked?error:'';
+    if(status.textContent!==text)status.textContent=text;
+    view.hidden=!text;
+    if(button===clicked&&saved&&document.activeElement===button)view.focus({preventScroll:true});
+    button.hidden=saved;
+  }
+}
+function appendTurn(ctx,feed,turn){
+  ctx.turns.push(turn);
+  if(ctx.turns.length>12){
+    ctx.turns.shift();
+    if(feed.querySelectorAll)feed.innerHTML=ctx.turns.map(t=>t.html).join('');
+  }
+  if(ctx.study&&feed===$('messages'))refreshNoteActions(ctx);
+}
 function openChat(q='',reset=false,browse=false,typed=false){
   abandonPending();
   const paired=currentPage==='compare'&&pairView;
@@ -172,6 +212,7 @@ function openChat(q='',reset=false,browse=false,typed=false){
   const welcome=paired?`<strong>${home.length===2?'继续对比':'继续查询'} ${esc(home.map(targetText).join(' 和 '))}</strong>已带入当前统计范围，${pairView.exclude?'不含':'包含'} RNA 编辑。可以问“功能有什么区别？”或“m6A 占比差多少？”`:`<strong>想了解 ${esc(gene.symbol)} 的什么信息？</strong>可以问基因功能、比较两个基因，或按位点数查看转录本排名。每条回答都能展开原文，单独导出报告。`;
   dialog(free?'和 Qwen3 对话':assistantTitle(),`<div class="chat-title"><span class="pill">${noRecord?'自由对话':esc(chatLabel(ctx.targets))}</span>
     <button data-action="config" class="plain">${esc(modelName())}</button><button data-action="newChat" class="plain">新对话</button></div>
+    <p class="answer-basis">${answerBasis()}回答不能替代文献核查。</p>
     ${free?FreeChat.controls(ctx):''}
     <div id="messages" aria-live="polite">${ctx.turns.length?ctx.turns.map(t=>t.html).join(''):`<div class="message answer welcome">${free?FreeChat.welcome(ctx):study?ResearchChat.welcome(study):welcome}</div>`}</div>
     <div class="quick" id="followups">${nextPrompts(ctx)}</div>
@@ -180,14 +221,19 @@ function openChat(q='',reset=false,browse=false,typed=false){
   $('chatAsk').context=ctx;
   Questions.bind(ctx);
   if(free)FreeChat.bind(ctx);
+  if(study)refreshNoteActions(ctx);
   if(study)$('messages').onclick=async e=>{
-    const button=e.target.closest('.research-copy,.research-save');
+    const button=e.target.closest('.research-copy,.research-save,.research-view-report');
     if(!button)return;
-    const item=button.closest('.answer');
+    if(button.classList.contains('research-view-report')){Study.viewReportNotes();return;}
     if(button.classList.contains('research-save')){
-      button.textContent=Study.saveNote(item.firstChild.textContent+'\n（'+item.querySelector('.answer-meta').textContent+'，待核对）');
+      const turn=ctx.turns.find(t=>t.id===Number(button.dataset.noteId));
+      if(!turn)return;
+      const result=Study.saveNote(noteText(turn));
+      refreshNoteActions(ctx,button,result.message);
       return;
     }
+    const item=button.closest('.answer');
     const text=[item.firstChild.textContent,...[...item.querySelectorAll('a')].map(a=>a.textContent+' '+a.href)].join('\n');
     try{await navigator.clipboard.writeText(text);button.textContent='已复制'}catch{button.textContent='请选中回答复制'}
   };
@@ -641,14 +687,13 @@ async function ask(question,typed=false,replay=null){
       const studyTurn=await ResearchChat.answer(q,ctx,job,box);
       if(job.abandoned)return;
       if(studyTurn){
-        const html=ResearchChat.markup(studyTurn);
+        const id=++nextTurnId,html=ResearchChat.markup(studyTurn,id);
         box.innerHTML=html;
         ctx.route='study';ctx.lastQuestion=q;ctx.studyLast=studyTurn;
         if(studyTurn.targets.length===1&&studyTurn.targets[0].g){
           const t=studyTurn.targets[0];ctx.targets=[{gene:t.g,profile:t.profile}];ctx.ranking=undefined;ctx.lastPair=undefined;
         }
-        ctx.turns.push({question:question.trim(),answer:studyTurn.text,tags:studyTurn.tags,route:'study',studyRef:true,studyKind:studyTurn.kind,refLinks:studyTurn.links,targets:ctx.targets,html:user+'<div class="message answer">'+html+'</div>'});
-        if(ctx.turns.length>12){ctx.turns.shift();feed.innerHTML=ctx.turns.map(t=>t.html).join('')}
+        appendTurn(ctx,feed,{id,question:question.trim(),answer:studyTurn.text,tags:studyTurn.tags,route:'study',studyRef:true,studyKind:studyTurn.kind,refLinks:studyTurn.links,targets:ctx.targets,html:user+'<div class="message answer">'+html+'</div>'});
         if($('chatAsk')===form){
           document.querySelector('.chat-title .pill').textContent=studyTurn.title;
           $('followups').innerHTML=nextPrompts(ctx);
@@ -714,11 +759,7 @@ async function ask(question,typed=false,replay=null){
     const html=turnMarkup(turn,plan,q);
     box.innerHTML=html;
     turn.html=user+'<div class="message answer">'+html+'</div>';
-    ctx.turns.push(turn);
-    if(ctx.turns.length>12){
-      ctx.turns.shift();
-      if(feed.querySelectorAll)feed.innerHTML=ctx.turns.map(t=>t.html).join('');
-    }
+    appendTurn(ctx,feed,turn);
     if($('chatAsk')===form){
       document.querySelector('.chat-title .pill').textContent=chatLabel(targets);
       $('followups').innerHTML=nextPrompts(ctx);

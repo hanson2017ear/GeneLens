@@ -326,8 +326,8 @@ general 其他问题或功能和修饰查询
     tags.push(kind==='refseq'?'RefSeq':fromProtein?'UniProt '+s.release:kind==='modrank'?'基因汇总':s.custom?'本页数据':'研究台 · 公开记录');
     return {kind,title,targets,text:lines.join('\n\n'),links,tags};
   }
-  function markup(turn){
-    return esc(turn.text)+`<div class="answer-meta">${esc(turn.tags.join(' · '))}</div><div class="source-links answer-links">${turn.links.map(([url,label])=>link(url,label)).join('')}</div><div class="answer-tools"><button type="button" class="research-copy">${icon('copy')}复制回答与来源</button>${turn.tags.length?`<button type="button" class="research-save">${icon('book')}加入报告笔记</button>`:''}</div>`;
+  function markup(turn,id){
+    return esc(turn.text)+`<div class="answer-meta">${esc(turn.tags.join(' · '))}</div><div class="source-links answer-links">${turn.links.map(([url,label])=>link(url,label)).join('')}</div><div class="answer-tools"><button type="button" class="research-copy">${icon('copy')}复制回答与来源</button>${turn.tags.length?noteActions(id):''}</div>`;
   }
   return {intent,change,answer,markup,welcome};
 })();

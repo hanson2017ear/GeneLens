@@ -209,7 +209,7 @@ const FreeChat=(()=>{
       /GSE61989|表达值|表达变化|表达量|处理组|差异表达|样本|下调|上调|实验组|记录.*变|两条|升高|下降|样本量|显著|差值|因果|结果|论文|文献|研究设计|组内|组间|升幅|降幅|mRNA.*变/i.test(q)||
       (referring&&previous?.studyRef&&!mod&&(!named||same))||kind==='relation'||kind==='modrank'||kind==='literature'||kind==='search'||
       (!named&&!metrics&&!pairScope&&studyKinds.has(kind)&&inPage));
-    let ranking,modPlan,qualitative,count;
+    let ranking,modPlan,qualitative,count,directions=[];
     if(studyData){
       if(!studyKinds.has(kind)||kind==='summary')kind=previous?.studyKind&&referring&&(!named||same)?previous.studyKind:'changes';
       if(proteins&&kind==='changes')kind='structure';
@@ -220,7 +220,7 @@ const FreeChat=(()=>{
         if(result){
           const hasValues=!['protein','refseq','pdb','features','prediction','structure','literature','search','selectedPapers','modrank'].includes(kind);
           const intro=!hasValues?'':s.custom?'当前为用户导入表，首组作对照。':'GSE61989：HUVEC，比较 YAP 干预后 30 h 与对照，三组各 4 个样本。';
-          const directions=hasValues&&['changes','direction','conflict','limits','significance'].includes(kind)?
+          directions=hasValues&&['changes','direction','conflict','limits','significance'].includes(kind)?
             items.flatMap(t=>t.rows.slice(0,4).map((r,j)=>{
               const pos=q.match(/第([一二三四五六七八九十\d]+)条/);
               if(pos&&ordinal(pos[1])!==j+1)return '';
@@ -264,7 +264,7 @@ const FreeChat=(()=>{
     const unique=new Map(links.filter(([url])=>/^https?:\/\//.test(url)));
     const focus=lines.length===1&&(qualitative||count?.focus);
     return {text:clip(lines.filter(Boolean).join('\n'),2300),focus,count,links:[...unique].slice(0,12),named,targets,ranking,bucket:'record',
-      mod:metrics,modPlan,studyRef:studyData,studyKind:studyData?kind:''};
+      mod:metrics,modPlan,directions,studyRef:studyData,studyKind:studyData?kind:''};
   }
   async function readStream(stream,onPacket){
     const reader=stream.getReader(),decoder=new TextDecoder();
@@ -345,7 +345,6 @@ const FreeChat=(()=>{
       }
       if(b.dataset.fc==='retry')return ask(turn.question,true,{turn});
       if(b.dataset.fc==='continue')return ask('从上一条回答的中断处继续，不要重复已经说过的部分。',true,{turn,more:true});
-      if(b.dataset.fc==='save')return b.textContent=Study.saveNote(turn.answer+'\n（'+turn.tags[0]+'，待核对）');
       try{await navigator.clipboard.writeText(turn.answer);b.textContent='已复制'}
       catch{field.focus();toast('请直接选中回答复制。')}
     });
@@ -363,8 +362,11 @@ const FreeChat=(()=>{
     const details=t.evidence?`<details class="fc-evidence" ${t.failed?'open':''}><summary>${t.bucket==='numbers'?'查看计算依据':'查看参考资料'}${t.stat?' · '+esc(t.stat):''}</summary><p>${esc(t.evidence)}</p>
       <div class="source-links">${t.refLinks.map(([url,label])=>link(url,label)).join('')}</div></details>`:'';
     const warning=t.rejected?`<details class="fc-evidence fc-warning"><summary>模型数字与数据库不符，已显示原始统计。查看模型原文</summary><p>${esc(t.rejected)}</p></details>`:'';
-    return `<div class="fc-text">${format(t.answer)}</div>${warning}<div class="answer-meta">${esc(t.tags.join(' · '))}</div>${details}
-      <div class="answer-tools">${!t.failed?button('copy',icon('copy')+'复制'):''}${canSave&&!t.failed?button('save',icon('book')+'加入笔记'):''}${t.truncated?button('continue','继续回答'):''}${button('edit','修改问题')}${button('retry',t.failed?'重试':'重新回答')}</div>`;
+    const rows=t.reference?.directions;
+    const check=rows?.length&&!t.failed?`<div class="fc-directions"><strong>原表核对 · 组均值变化</strong>${rows.map(row=>`<div>${esc(row)}</div>`).join('')}</div>
+      <b class="fc-interpretation">本机模型解读 · 请核对方向和编号</b>`:'';
+    return `${check}<div class="fc-text">${format(t.answer)}</div>${warning}<div class="answer-meta">${esc(t.tags.join(' · '))}</div>${details}
+      <div class="answer-tools">${!t.failed?button('copy',icon('copy')+'复制'):''}${canSave&&!t.failed?noteActions(t.id):''}${t.truncated?button('continue','继续回答'):''}${button('edit','修改问题')}${button('retry',t.failed?'重试':'重新回答')}</div>`;
   }
   function updateContext(ctx,ref,turn){
     if(turn.failed)return;
@@ -463,8 +465,7 @@ const FreeChat=(()=>{
     updateContext(ctx,ref,turn);
     const html=markup(turn,!!ctx.study&&ref.targets.some(t=>t.gene.id===ctx.study.selected.g.id));
     box.innerHTML=html;turn.html=user+'<div class="message answer">'+html+'</div>';
-    ctx.turns.push(turn);
-    if(ctx.turns.length>12){ctx.turns.shift();feed.innerHTML=ctx.turns.map(t=>t.html).join('')}
+    appendTurn(ctx,feed,turn);
     document.querySelector('.chat-title .pill').textContent=ctx.noRecord?'自由对话':chatLabel(ctx.targets);
     $('followups').innerHTML=nextPrompts(ctx);
   }

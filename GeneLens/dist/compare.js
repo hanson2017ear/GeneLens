@@ -1,7 +1,7 @@
 'use strict';
 // Keep the active comparison separate from the single record on the search page.
 let pairView, pairTask, pairInsight;
-const pairColors=['#5554d5','#078778'];
+const pairColors=['#5554d5','#067568'];
 function targetFor(g,acc=''){
   const profile=allMods(g.id).find(p=>acc?p.acc===acc:p.acc.startsWith('ENSG'));
   if(acc&&!profile)throw Error('该转录本与选定的基因不匹配。');
@@ -26,9 +26,12 @@ function initialPair(){
   const b=pairLookup(a.gene.symbol==='BRCA1'?'BRCA2':'BRCA1');
   return {targets:[a,b],share:false,exclude:false};
 }
+function examplePair(){
+  return {targets:['BRCA1','BRCA2'].map(pairLookup),share:false,exclude:false,example:true};
+}
 function readPair(hash){
   const params=new URLSearchParams(hash.split('?')[1]||'');
-  if(!params.has('a')||!params.has('b'))return initialPair();
+  if(!params.has('a')||!params.has('b'))return {...examplePair(),share:params.get('by')==='share',exclude:params.get('edit')==='0'};
   return {targets:['a','b'].map(k=>pairLookup(params.get(k).slice(0,80))),share:params.get('by')==='share',exclude:params.get('edit')==='0'};
 }
 function pairData(view){
@@ -132,6 +135,7 @@ function paintPair(){
   const selected=pairInsight?.key===pairInsightKey(m)?pairInsight:null;
   document.title=m.targets.map(targetText).join(' 与 ')+' · 基因对比 | GeneLens';
   $('compare').innerHTML=`<div class="libtitle row pair-heading"><h1>基因对比</h1><div class="row"><button class="outline" data-action="share" title="复制对比链接" aria-label="复制对比链接">${icon('link')}分享</button><button class="outline" id="pair-csv">${icon('download')}对比表</button><button class="primary" id="pair-export">${icon('download')}导出报告</button></div></div>
+    ${pairView.example?'<div class="example-note"><span class="example-badge">示例</span><span>正在对比 BRCA1 与 BRCA2，替换任一基因即可开始自己的对比。</span></div>':''}
     <p class="libdesc">输入基因符号、别名、Gene ID 或转录本编号，按回车确认。两边可以选择同一基因的不同转录本。</p>
     <div class="pair-examples"><span>快速对比</span>${[['TP53','BRCA1'],['BRCA1','BRCA2'],['EGFR','ERBB2']].map(([a,b])=>`<button class="chip" data-example="${a},${b}">${a} / ${b}</button>`).join('')}<button class="tiny-link" id="pair-swap">${icon('swap')}交换 A / B</button></div>
     <div class="pair-pickers">${pairPicker(left,0,m)}${pairPicker(right,1,m)}</div>
@@ -142,6 +146,7 @@ function paintPair(){
       <div class="pair-insight" aria-live="polite"><strong>${esc(m.headline)}</strong><span>${esc(m.summary)}</span></div>
       <div class="matrix-head"><span>修饰类别</span><span>${m.share?'各自占比':'位点记录数'} · 上方 A，下方 B</span><span>${m.share?'差值 / 百分点':'差值 / 条'}</span></div>
       ${m.rows.length?m.rows.map(r=>pairBar(r,m)).join(''):'<p class="note">当前范围没有可展示的类别，请换一个基因或调整 RNA 编辑选项。</p>'}
+      ${modGlossary(m.rows.map(row=>row.key))}
       <p class="note">未收录的类别不参与差值计算。${m.share?'占比按各组计入的位点总数计算，差值由未四舍五入的占比计算。':'各类别使用同一刻度，按较大一方的记录数从高到低排列。'}记录多不能说明修饰水平更高。</p>
     </article>
     <article class="card pair-ai">
@@ -181,13 +186,15 @@ function stopPairTask(){
 }
 function updatePair(changes){
   pairView={...pairView,...changes};
+  if(changes.targets)pairView.example=false;
   if(pairInsight?.key!==pairInsightKey(pairView))pairInsight=null;
-  history.replaceState(null,'',pairHash(pairView));
+  const exampleHash=pairView.share||pairView.exclude?'#compare?by='+(pairView.share?'share':'count')+'&edit='+(pairView.exclude?'0':'1'):'#compare';
+  history.replaceState(null,'',pairView.example?exampleHash:pairHash(pairView));
   paintPair();
 }
 function openPairPage(){
   try{pairView=readPair(location.hash)}
-  catch(err){pairView=initialPair();toast('对比编号未匹配，已恢复默认示例。')}
+  catch(err){pairView=examplePair();history.replaceState(null,'','#compare');toast('对比编号未匹配，已恢复默认示例。')}
   updatePair({});
 }
 function insightText(result){

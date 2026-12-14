@@ -1,4 +1,5 @@
 'use strict';
+const modificationLimit='RMBase 收录的位点记录数不等于样本中的 RNA 修饰水平。';
 // A report is an immutable snapshot of one answer. No chat history, credentials or scripts are exported.
 function reportRecord({gene:g,profile:p}){
   const {groups,total}=breakdown(p);
@@ -48,6 +49,7 @@ a svg{width:12px;height:12px;vertical-align:baseline}a:hover{text-decoration:und
 </style></head><body><main>
 <header class="row"><b>GeneLens</b><span>人类基因与 RNA 修饰查询报告　/　${esc(date)}</span></header>
 <h1>${esc(label)}</h1><p>${esc(question)}</p>
+<p class="muted">${modificationLimit}</p>
 <div class="answer">${esc(answer)}<small>${esc(tags.join(' · '))}</small></div>
 ${turn.matrix?matrixReportHTML(turn.matrix):''}
 ${rankings.map(reportRanking).join('')}

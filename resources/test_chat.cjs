@@ -62,6 +62,10 @@ async function main(){
   assert.match(expr.text,/8010260/);assert.match(expr.text,/8018860/);
   assert.match(expr.focus,/第一条.*降低/);
   assert.match(expr.focus,/第二条.*降低.*升高/);
+  assert.match(expr.directions[0],/8010260.*各处理组均降低/);
+  assert.match(expr.directions[1],/8018860.*降低.*升高/);
+  const note=run('noteText')({route:'free',reference:expr,answer:'回答示例',tags:['Qwen3']});
+  assert.match(note,/原表核对[^]*8010260[^]*8018860[^]*本机模型解读[^]*回答示例[^]*待核对/);
   const categories=await pick('TP53有几种修饰？只用一句。');
   assert.match(categories.focus,/4 种/);
   assert.doesNotMatch(categories.focus,/49|62/);

@@ -35,6 +35,21 @@ const types = [
  ['editing','RNA 编辑','RNA 序列编辑','#1dc1af','RNA-editing'],
  ['other','其他','其他修饰的合并类别','#8b96ae','otherMod']
 ];
+const modNotes={
+  m6a:'腺苷的 N⁶ 位带有一个甲基，也写作 m6A。',
+  m1a:'腺苷的 N¹ 位带有一个甲基，位置与 m⁶A 不同。',
+  m5c:'胞苷碱基的第 5 位碳上带有一个甲基。',
+  m7g:'鸟苷的 N⁷ 位带有一个甲基。',
+  psi:'尿苷的异构体，碱基与核糖的连接位置发生了变化。',
+  nm:'甲基连在核糖的 2′ 位氧原子上，N 代表不同的核苷。',
+  editing:'例如 A-to-I 编辑会把腺苷（A）转为肌苷（I），本库的 RNA 编辑总数未区分具体类型。',
+  other:'原表将多种修饰归在这一栏，统计时合计为一类。'
+};
+function modGlossary(keys){
+  const included=types.filter(([k])=>keys.includes(k));
+  if(!included.length)return '';
+  return `<details class="mod-key"><summary>查看修饰名称与含义</summary>${included.map(([k,name,full])=>`<p><b>${name} · ${full}</b>　${modNotes[k]}</p>`).join('')}</details>`;
+}
 const kinds={'protein-coding':'蛋白质编码',ncRNA:'非编码 RNA',pseudo:'假基因',unknown:'类型未定',other:'其他',miscRNA:'其他 RNA'};
 const fmt=n=>Number(n).toLocaleString('zh-CN');
 const link=(url,text)=>`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)} ${icon('external')}</a>`;
@@ -120,6 +135,20 @@ const publicSite='https://hanson2017ear.github.io/GeneLens/';
 const releases='https://github.com/hanson2017ear/GeneLens/releases/tag/v1.2.0';
 const litePackage='https://github.com/hanson2017ear/GeneLens/releases/download/v1.2.0/GeneLens-lite-win64.zip';
 let pendingSearch=null;
+// Keep only a confirmed record in this tab. The initial preview and chat lookups are not searches.
+let recentQuery=null,closeSuggestions=()=>{};
+function rememberQuery(g,acc='',persist=true){
+  recentQuery={id:g.id,acc:acc?.startsWith('ENST')?acc:''};
+  if(persist)try{sessionStorage.setItem('genelens-query',JSON.stringify(recentQuery))}catch{}
+}
+function restoreQuery(){
+  try{
+    const saved=JSON.parse(sessionStorage.getItem('genelens-query'));
+    if(!Number.isSafeInteger(saved?.id)||!geneById(saved.id))return;
+    const acc=allMods(saved.id).find(p=>isTranscript(p)&&p.acc===saved.acc)?.acc;
+    recentQuery={id:saved.id,acc:acc||''};
+  }catch{}
+}
 let db, gene, profiles=[], profile, currentPage='search', stars=[], edits={}, apiKey='',hasLocal=false, toastTimer, queryTimer;
 let filter='', page=0, onlyMods=false, onlyEdit=false;
 function rows(sql,params=[]){
@@ -164,6 +193,84 @@ function suggestions(t){
   if(/^\d+$|^ENS[GT]\d{11}/i.test(t))return find(t);
   return rows("SELECT id,symbol,name FROM genes WHERE symbol LIKE ? ESCAPE '!' ORDER BY length(symbol),symbol LIMIT 6",[t.replaceAll('_','!_')+'%']);
 }
+// Alias fields do not change when the user edits a summary or a modification count.
+let aliasIndex;
+function geneOptions(term){
+  const q=term.toUpperCase();
+  if(!/^[\w.-]{1,60}$/.test(q))return [];
+  if(/^\d+$/.test(q))return rows('SELECT id,symbol FROM genes WHERE id LIKE ? ORDER BY length(id),id LIMIT 6',[q+'%']).map(g=>({...g,reason:'编号'}));
+  if(/^ENS[GT]\d{11}/.test(q))return find(q).map(g=>({...g,reason:'编号',match:g.acc||g.ensg}));
+  const symbols=suggestions(q).map(g=>({...g,reason:'符号'}));
+  if(q.length<2&&symbols.length===6)return symbols;
+  if(!aliasIndex){
+    aliasIndex=(db.exec("SELECT id,symbol,aliases FROM genes WHERE aliases!=''")[0]?.values||[])
+      .map(([id,symbol,aliases])=>[id,symbol,aliases.toUpperCase().split('|')]);
+  }
+  const ids=new Set(symbols.map(g=>g.id)),exact=[],prefix=[];
+  for(const [id,symbol,names] of aliasIndex){
+    if(ids.has(id))continue;
+    const match=names.includes(q)?q:names.find(a=>a.startsWith(q));
+    if(!match)continue;
+    const target=match===q?exact:prefix;
+    if(target.length<6)target.push({id,symbol,reason:'别名',match});
+  }
+  const split=symbols[0]?.symbol.toUpperCase()===q?1:0;
+  return [...symbols.slice(0,split),...exact,...symbols.slice(split),...prefix].slice(0,6);
+}
+function bindGeneOptions(input,list,onPick,multiple=false){
+  let items=[],active=-1,timer,prefix='';
+  input.setAttribute('role','combobox');
+  input.setAttribute('aria-autocomplete','list');
+  input.setAttribute('aria-controls',list.id);
+  list.setAttribute('role','listbox');
+  list.setAttribute('aria-label','基因建议');
+  function close(){
+    clearTimeout(timer);active=-1;list.hidden=true;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+  }
+  function pick(i){
+    const item=items[i];
+    if(!item)return;
+    close();onPick(item,prefix);
+  }
+  function suggest(){
+    close();
+    const value=input.value.trimStart();
+    const q=multiple?value.split(/[\s,，;；、]+/).at(-1):value.trim();
+    prefix=multiple?value.slice(0,value.length-q.length):'';
+    if(!db||!q||!/^[-\w.\s,，;；、]*$/.test(prefix)||/^(what|how|why|compare|which)\b/i.test(prefix))return;
+    closeSuggestions=close;
+    timer=setTimeout(()=>{
+      if(document.activeElement!==input)return;
+      items=geneOptions(q);
+      if(!items.length)return;
+      list.innerHTML=items.map((g,i)=>`<div role="option" id="${list.id}-${i}" data-index="${i}" aria-selected="false"><b>${esc(g.symbol)}</b><span>${g.reason}${g.match?' · '+esc(g.match):''}</span><span>Gene ID ${g.id}</span></div>`).join('');
+      list.hidden=false;list.scrollTop=0;input.setAttribute('aria-expanded','true');
+    },110);
+  }
+  close();
+  input.addEventListener('input',e=>e.isComposing?close():suggest());
+  input.addEventListener('compositionend',suggest);
+  input.addEventListener('blur',close);
+  input.addEventListener('keydown',e=>{
+    if(e.isComposing||e.keyCode===229)return;
+    if(e.key==='Escape'){if(!list.hidden)e.preventDefault();close();return}
+    if(e.key==='Tab'){close();return}
+    if(list.hidden)return;
+    if(e.key==='Enter'&&active>=0){e.preventDefault();pick(active);return}
+    if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();
+    if(active>=0)list.children[active].setAttribute('aria-selected','false');
+    active=e.key==='ArrowDown'?(active+1)%items.length:active<=0?items.length-1:active-1;
+    const option=list.children[active];
+    option.setAttribute('aria-selected','true');
+    input.setAttribute('aria-activedescendant',option.id);
+    option.scrollIntoView({block:'nearest'});
+  });
+  list.onmousedown=e=>e.preventDefault();
+  list.onclick=e=>{const option=e.target.closest('[role=option]');if(option)pick(+option.dataset.index)};
+}
 // URLs identify records only. Never put questions, edited values or keys in a link.
 const recordHash=(g,p)=>'#search?'+new URLSearchParams({q:targetID({gene:g,profile:p})});
 function searchParam(hash){
@@ -188,7 +295,8 @@ function showGene(g,acc='',updateInput=true,writeLink=true){
   if(writeLink&&currentPage!=='search'){location.hash=hash;return}
   if(writeLink&&location.hash!==hash)history.pushState(null,'',hash);
   gene=g;profiles=allMods(g.id);profile=profiles.find(x=>x.acc===acc)||profiles.find(x=>x.acc.startsWith('ENSG'));
-  $('suggest').hidden=true;
+  closeSuggestions();
+  if(currentPage==='search'&&updateInput)rememberQuery(g,profile?.acc);
   if(updateInput)$('term').value=acc.startsWith('ENST')?acc:g.symbol;
   clearTimeout(queryTimer);
   render();
@@ -203,23 +311,23 @@ function choose(q,fromLink=false){
   }
   clearTimeout(queryTimer);
   const question=normalizeQuestion(q);
+  closeSuggestions();
   if(!fromLink&&(/[？?]|[\u4e00-\u9fff]|(?:what is|how many|compare |what does|function of|sites in)/i.test(question)||FreeChat.enabled()&&FreeChat.isMessage(q))){
-    $('suggest').hidden=true;
     openChat(q,!FreeChat.enabled(),false,true);return;
   }
   const hits=find(q);
   if(hits.length===1){showGene(hits[0],hits[0].acc,true,!fromLink);return}
   $('term').value=q;
-  $('suggest').hidden=true;
-  document.title='选择查询记录 | GeneLens';
+  document.title=hits.length?'选择查询记录 | GeneLens':'未找到 · GeneLens';
+  if(!fromLink&&location.hash!=='#search')history.pushState(null,'','#search');
   // An unmatched version can offer a choice, but may never supply another version's counts.
   const stem=!hits.length&&/^(ENST\d{11})\.\d+$/i.exec(q)?.[1];
   const opts=hits.length?hits:stem?find(stem):suggestions(q);
   const hint=stem&&opts.length?`本库未收录 ${esc(q)}。同一转录本的不同版本可能有差异，可选择下方已收录的版本单独查看。`:
     opts.length?'请根据名称和 Gene ID 选择一条记录。':'请检查人类基因符号或编号。也可以试试 TP53、7157 或 P53。';
-  $('result').innerHTML=`<div class="empty">${icon('search')}<h2>${hits.length?'有多个匹配的基因':'没有找到完全匹配的记录'}</h2>
+  $('result').innerHTML=`<div class="empty">${icon('search')}<h2>${hits.length?'有多个匹配的基因':'没有找到完全匹配的记录'} · ${esc(q)}</h2>
     <p>${hint}</p>${opts.map(g=>`<button class="outline" data-pick="${g.id}" data-acc="${esc(g.acc||'')}">${esc(g.symbol)} · ${g.acc?esc(g.acc):g.id+' · '+esc(g.name)}</button>`).join(' ')}
-    <div><button class="tiny-link" data-action="back">返回 ${esc(gene.symbol)}</button></div></div>`;
+    <div class="empty-actions"><button class="outline" data-action="back">返回 ${esc(gene.symbol)}</button><a href="#study?example=1">查看 BIRC5 示例</a></div></div>`;
 }
 function chart({groups,total}){
   if(!total)return '<div class="no-chart"><p>暂未收录修饰位点</p><span class="note">未匹配到位点记录，无法判断 RNA 是否存在修饰。</span></div>';
@@ -230,15 +338,41 @@ function chart({groups,total}){
     at+=size;return s;
   }).join('');
   return `<div class="chartarea"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">${arcs}</svg><div class="ringtext"><strong>${fmt(total)}</strong>位点记录</div></div>
-    <div class="legend">${groups.map(x=>`<div class="legend-line" title="${x.full}"><span><i class="dot" style="background:${x.color}"></i>${x.label}</span><b>${fmt(x.count)}</b><em>${(x.count/total*100).toFixed(1)}%</em></div>`).join('')}
+    <div class="legend">${groups.map(x=>`<details class="mod-info"><summary class="legend-line" title="${x.full}"><span><i class="dot" style="background:${x.color}"></i>${x.label}${icon('down')}</span><b>${fmt(x.count)}</b><em>${(x.count/total*100).toFixed(1)}%</em></summary><p><b>${x.full}</b>　${modNotes[x.key]}</p></details>`).join('')}
     <div class="legend-line total"><span>收录类别</span><b>${groups.length} 类</b></div></div></div>`;
+}
+let summaryLanguage='zh-CN';
+function summaryPreview(text,lang){
+  const limit=lang==='en'?220:104;
+  if(text.length<=limit)return text;
+  // Keep the first sentence whole even when it alone exceeds the target length.
+  const parts=typeof Intl.Segmenter==='function'?
+    new Intl.Segmenter(lang,{granularity:'sentence'}).segment(text):
+    text.matchAll(/.+?(?:[。！？]|[.!?](?=\s|$)|$)/gs);
+  let end=0;
+  for(const part of parts){
+    const next=part.index+(part.segment??part[0]).length;
+    if(end&&next>limit)break;
+    end=next;
+  }
+  return text.slice(0,end||text.length).trimEnd();
+}
+function summaryHTML(g){
+  const bilingual=g.zh&&g.summary;
+  const lang=bilingual?summaryLanguage:g.summary?'en':'zh-CN';
+  const text=(lang==='en'?g.summary:g.zh)||'暂未收录功能摘要。可在基因详情中联网更新注释，或查看 NCBI Gene 原始记录。';
+  const preview=summaryPreview(text,lang),more=text.slice(preview.length);
+  const switcher=`<div class="summary-switch" role="group" aria-label="功能摘要语言"><span>仅限本页摘要</span>
+    <button data-lang="zh-CN" aria-pressed="${lang==='zh-CN'}">中文</button><button data-lang="en" aria-pressed="${lang==='en'}">英文</button></div>`;
+  return `<div class="row summary-head"><h3>基因功能</h3>${bilingual?switcher:lang==='en'?'<span class="note">英文原文</span>':''}</div>
+    <p lang="${lang}">${esc(preview)}${more?`<span id="summaryMore" hidden>${esc(more)}</span>`:''}</p>
+    ${more?'<button class="tiny-link" data-action="expandSummary" aria-expanded="false" aria-controls="summaryMore">展开全文</button>':''}`;
 }
 function render(){
   const g=gene,saved=stars.includes(g.id),stats=breakdown(profile);
   $('assistantLabel').textContent=FreeChat.enabled()?'问 Qwen3':assistantTitle();
   $('term').maxLength=FreeChat.enabled()?2000:240;
   if(currentPage==='search')document.title=`${targetText({gene:g,profile})} · 基因功能与 RNA 修饰 | GeneLens`;
-  const text=g.zh||g.summary||'暂未收录功能摘要。可在基因详情中联网更新注释，或查看 NCBI Gene 原始记录。';
   const scope=`<select id="scope" aria-label="选择基因或转录本">${profiles.map(p=>`<option value="${p.acc}" ${profile?.acc===p.acc?'selected':''}>${p.acc.startsWith('ENSG')?'基因汇总':p.acc}</option>`).join('')}</select>`;
   $('result').innerHTML=`<div class="grid">
     <article class="card">
@@ -247,19 +381,20 @@ function render(){
         <button data-action="share" class="tiny-link" title="复制当前查询链接" aria-label="复制当前查询链接">${icon('link')}分享</button>
         <button data-action="csv" class="icon-btn" title="导出查询结果" aria-label="导出查询结果">${icon('download')}</button>
         <button data-action="star" class="icon-btn ${saved?'saved':''}" aria-pressed="${saved}" title="${saved?'取消收藏':'收藏基因'}" aria-label="${saved?'取消收藏':'收藏基因'}">${icon('star')}</button></div></div>
-      <div class="gene-title"><strong>${esc(g.symbol)}</strong><span class="badge">${esc(kinds[g.kind]||g.kind)}</span></div>
+      <div class="gene-title"><strong>${esc(g.symbol)}</strong>${!recentQuery?'<span class="example-badge">示例</span>':''}<span class="badge">${esc(kinds[g.kind]||g.kind)}</span></div>
       <div class="gene-name">${esc(g.name)}</div>
       <div class="meta"><span>Gene ID <b>${g.id}</b></span><span>染色体位置 <b>${esc(g.locus==='-'?'暂无':g.locus)}</b></span></div>
       <button type="button" class="scope-jump" data-action="jump" aria-controls="modifications">
         ${icon('pie')}<span>${isTranscript(profile)?'当前转录本':'基因汇总'}</span>
         <strong>${stats.total?`${stats.groups.length} 类 · ${fmt(stats.total)} 条位点记录`:'暂未收录修饰记录'}</strong>${icon('down')}
       </button>
-      <div class="summary"><h3>基因功能</h3><p class="clip">${esc(text)}</p></div>
+      <div class="summary">${summaryHTML(g)}</div>
       <div class="foot"><div class="source-links">${recordLinks(g)}</div><button class="plain" data-action="detail">${icon('book')}基因详情</button></div>
     </article>
     <article class="card" id="modifications" tabindex="-1" aria-label="RNA 修饰分布">
       <div class="heading scope-heading"><h2>${icon('pie')}RNA 修饰分布</h2>${profiles.length?scope:''}</div>
       ${chart(stats)}
+      ${stats.total?'<p class="mod-note">这里只列出目前收录的修饰类型，实际可能还有其他类型。点名称查看解释。</p>':''}
       ${profile?`<div class="scope-line"><span>${profile.editing?'含 RNA 编辑 '+fmt(profile.editing)+' 条':'当前记录未含 RNA 编辑'}</span>${profiles.length>1?`<button class="tiny-link" data-action="compare">比较 ${profiles.length-1} 条转录本</button>`:''}</div>`:''}
       <div class="foot"><div class="source-links">${modOrigin(profile)}${isTranscript(profile)?link(ensemblURL(g,profile),'Ensembl 转录本（当前版）'):profile&&!profile.source?link(refs.paper,'来源论文'):''}</div><button class="plain" data-action="evidence">${icon('list')}位点明细</button></div>
     </article>
@@ -271,6 +406,7 @@ function render(){
     </section>`;
   if($('scope'))$('scope').onchange=e=>{
     profile=profiles.find(p=>p.acc===e.target.value);
+    rememberQuery(gene,profile?.acc);
     history.replaceState(null,'',recordHash(gene,profile));
     $('term').value=targetText({gene,profile});
     render();
@@ -283,8 +419,10 @@ function compare(){
   const present=types.filter(([k])=>profiles.some(p=>p[k]));
   dialog(gene.symbol+' 转录本比较',`<div class="article">
     <p class="note">共 ${profiles.length-1} 条有记录的转录本，按位点总数排序。点击编号查看对应分布。不同转录本可能共享位点，不能直接相加。</p>
-    <div class="table-box comparison"><table><thead><tr><th>统计范围</th><th>总数</th>${present.map(([,n])=>'<th>'+n+'</th>').join('')}</tr></thead>
+    <span class="scroll-hint">表格较宽时可左右滑动，第一列固定显示编号。</span>
+    <div class="table-box comparison" role="region" aria-label="转录本比较表" tabindex="0"><table><thead><tr><th>统计范围</th><th>总数</th>${present.map(([,n])=>'<th>'+n+'</th>').join('')}</tr></thead>
     <tbody>${ordered.map(({p,total})=>`<tr class="${profile.acc===p.acc?'selected':''}"><td><button class="tiny-link" data-pick="${gene.id}" data-acc="${p.acc}">${p.acc.startsWith('ENSG')?'基因汇总':p.acc}</button>${p.changed?' *':''}</td><td><b>${fmt(total)}</b></td>${present.map(([k])=>'<td>'+fmt(p[k])+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
+    ${modGlossary(present.map(([k])=>k))}
     <p class="note">浅紫色表示当前选择。星号表示个人更新，其余来自 ${link(RM,'RMBase v3.0 · hg38')}。${link(refs.txMods,'下载转录本表（GZ）')}</p>
     <div class="actions"><button class="primary" id="saveComparison">${icon('download')}导出比较表</button></div></div>`,'compare');
   $('saveComparison').onclick=()=>saveCsv([['基因','Gene ID','范围编号','位点总数',...types.map(t=>t[1]),'来源',...sourceHeaders],...ordered.map(({p,total})=>[gene.symbol,gene.id,p.acc,total,...types.map(([k])=>p[k]),p.source||'RMBase v3.0 hg38',...sourceCells(gene,p)])],gene.symbol+'_转录本比较.csv')
@@ -311,7 +449,8 @@ function evidence(){
   const ids=isGene&&!profile.source ? JSON.parse(one('SELECT sites FROM evidence WHERE gid=?',[gene.id])?.sites||'null'):null;
   dialog('RNA 修饰位点明细',`<div class="article"><h3>${esc(gene.symbol)} <span class="tag">${esc(profile?.acc||'基因汇总')}</span></h3>
     <p>${total?`共 ${groups.length} 类，合计 ${fmt(total)} 条位点记录。`:'暂未收录修饰记录。'}${profile&&!isGene?'当前只统计这条转录本，按类别和位点编号去重。':'基因汇总可包含内含子等区域。同一位点可能落在多条转录本上。'}</p>
-    ${total?`<div class="table-box"><table><thead><tr><th>类别</th><th>名称</th><th>位点数</th><th>占比</th></tr></thead><tbody>${groups.map(x=>`<tr><td><span class="swatch"><i class="dot" style="background:${x.color}"></i>${x.label}</span></td><td>${x.full}</td><td>${fmt(x.count)}</td><td>${(x.count/total*100).toFixed(1)}%</td></tr>`).join('')}</tbody></table></div>`:''}
+    ${total?`<div class="table-box" role="region" aria-label="修饰位点明细表" tabindex="0"><table><thead><tr><th>类别</th><th>名称</th><th>位点数</th><th>占比</th></tr></thead><tbody>${groups.map(x=>`<tr><td><span class="swatch"><i class="dot" style="background:${x.color}"></i>${x.label}</span></td><td>${x.full}</td><td>${fmt(x.count)}</td><td>${(x.count/total*100).toFixed(1)}%</td></tr>`).join('')}</tbody></table></div>`:''}
+    ${modGlossary(groups.map(x=>x.key))}
     <p class="note">统计沿用 RMBase 分类，包含 RNA 编辑。“其他”合并了多种修饰。总数为各类记录之和，不代表单个 RNA 分子上同时存在的修饰数。</p>
     ${ids?`<details><summary>查看 RMBase 原始位点编号</summary>${groups.map(x=>`<h4>${x.label}（${x.count}）</h4><div class="idlist">${ids[x.idx].map(n=>x.prefix+'_site_'+n).join('　')}</div>`).join('')}</details>`:''}
     <div class="note">${profile?.source?'个人更新':'数据来源'}　${modOrigin(profile,true)}</div>
@@ -388,10 +527,17 @@ async function sync(btn){
   }catch(err){toast(/[一-龥]/.test(err.message)?err.message:'无法访问 MyGene.info，已保留原记录。')}
   finally{btn.disabled=false;btn.textContent='联网更新注释'}
 }
+function coverageText(){
+  const total=one('SELECT count(*) n FROM genes').n;
+  const matched=one('SELECT count(*) n FROM genes WHERE id IN (SELECT gid FROM evidence)').n;
+  return `人类 · GRCh38　共收录 <b>${fmt(total)}</b> 个基因，其中 <b>${fmt(matched)}</b> 个有 RNA 修饰记录。`;
+}
 function library(){
   const star=currentPage==='stars', target=$(currentPage);
+  // The two views use the same filter and results IDs. Only mount the active one.
+  $(star?'data':'stars').replaceChildren();
   target.innerHTML=`<div class="libtitle row"><h1>${star?'我的收藏':'基因数据库'}</h1><button class="outline" data-action="${star?'search':'backup'}">${icon(star?'search':'download')}${star?'查询基因':'导出 SQLite'}</button></div>
-    <p class="libdesc">${star?'保存在此浏览器中的基因，共 '+stars.length+' 条。':'人类 · GRCh38　共 65,881 条基因记录，其中 21,389 条已匹配 RNA 修饰数据。'}</p>
+    <p class="libdesc">${star?'保存在此浏览器中的基因，共 <b id="starCount">'+stars.length+'</b> 条。':coverageText()}</p>
     <div class="card library">
       <div class="row filters"><div class="searchbar">${icon('search')}<input id="filter" type="search" value="${esc(filter)}" maxlength="60" aria-label="筛选基因" placeholder="按基因名或编号筛选"></div>
       <label><input type="checkbox" id="onlyMods" ${onlyMods?'checked':''}> 有修饰记录</label>
@@ -411,7 +557,7 @@ function refreshTable(){
     where.push("(symbol LIKE ? ESCAPE '!' OR ensg LIKE ? ESCAPE '!' OR id=?)");args.push(q,q,filter.trim());
   }
   function ids(list){where.push(list.length?'id IN ('+list.map(()=>'?').join(',')+')':'0');args.push(...list)}
-  if(currentPage==='stars')ids(stars);
+  if(currentPage==='stars'){$('starCount').textContent=stars.length;ids(stars)}
   if(onlyEdit)ids([...new Set(Object.values(edits).map(x=>x.id))]);
   if(onlyMods)where.push("id IN (SELECT gid FROM evidence)");
   const from=' FROM genes '+(where.length?'WHERE '+where.join(' AND '):'');
@@ -419,13 +565,13 @@ function refreshTable(){
   const limit=12;
   if(page*limit>=count)page=0;
   const items=rows('SELECT id,symbol,name,locus,kind,synced'+from+' ORDER BY symbol,id LIMIT ? OFFSET ?',[...args,limit,page*limit]);
-  $('items').innerHTML=items.length?`<div class="table-box"><table><thead><tr><th>基因</th><th>Gene ID</th><th>名称</th><th>染色体位置</th><th>位点总数</th><th>收藏</th></tr></thead><tbody>
+  $('items').innerHTML=items.length?`<span class="scroll-hint">左右滑动表格可查看位点总数和收藏按钮。</span><div class="table-box" role="region" aria-label="基因列表" tabindex="0"><table><thead><tr><th>基因</th><th>Gene ID</th><th>名称</th><th>染色体位置</th><th>位点总数</th><th>收藏</th></tr></thead><tbody>
     ${items.map(g=>{
     const p=one(`SELECT (${sqlCols}) n FROM mods WHERE gid=? AND acc LIKE 'ENSG%'`,[g.id]);
     const isStar=stars.includes(g.id);
     return `<tr><td><button class="tiny-link" data-pick="${g.id}">${esc(g.symbol)}</button></td><td class="gene-id" title="在 NCBI Gene 查看 ${esc(g.symbol)}">${link(ncbi(g),g.id)}</td><td><div class="cut" title="${esc(g.name)}">${esc(g.name)}</div></td><td>${esc(g.locus)}</td><td>${p?fmt(p.n):'暂未收录'}</td><td><button class="icon-btn ${isStar?'saved':''}" aria-label="${isStar?'取消收藏':'收藏'} ${esc(g.symbol)}" data-star="${g.id}">${icon('star')}</button></td></tr>`}).join('')}
     </tbody></table></div><div class="pager row"><span>共 ${fmt(count)} 条</span><div class="row"><button class="outline" data-delta="-1" ${page?'':'disabled'}>上一页</button> ${page+1} / ${fmt(Math.ceil(count/limit))} <button class="outline" data-delta="1" ${(page+1)*limit<count?'':'disabled'}>下一页</button></div></div>`:
-    `<div class="empty"><h2>${currentPage==='stars'&&!stars.length?'还没有收藏的基因':'暂无匹配记录'}</h2><p>${currentPage==='stars'&&!stars.length?'在基因概览中点击星标，即可在这里找到对应基因。':'请尝试其他关键词或取消筛选。'}</p></div>`;
+    `<div class="empty"><h2>${currentPage==='stars'&&!stars.length?'还没有收藏的基因':'暂无匹配记录'}</h2><p>${currentPage==='stars'&&!stars.length?'在基因概览中点星标即可收藏。收藏只保存在本机当前浏览器，不会跨设备同步，清除网站数据后会丢失。':'请尝试其他关键词或取消筛选。'}</p></div>`;
 }
 function toggleStar(id){
   const was=stars.includes(id),next=was?stars.filter(x=>x!==id):[id,...stars];
@@ -445,19 +591,36 @@ function saveCsv(lines,name){
   const cell=v=>'"'+(typeof v==='number'?String(v):String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""'))+'"';
   download('\uFEFF'+lines.map(r=>r.map(cell).join(',')).join('\r\n'),name,'text/csv;charset=utf-8')
 }
+async function copyCitation(){
+  const content=$('citationText');
+  try{
+    await navigator.clipboard.writeText(content.textContent);
+    toast('引用格式已复制，请填写实际访问日期。');
+  }catch{
+    const selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(content);
+    selection.removeAllRanges();selection.addRange(range);
+    toast('浏览器未允许自动复制，已选中引用文字，请手动复制。');
+  }
+}
 function renderSources(){
+  const citation=`GeneLens · 人类基因功能与 RNA 修饰查询工具 [DB/OL]。${publicSite} 数据来自 NCBI Gene、NCBI RefSeq（UCSC hg38）、RMBase v3.0（hg38）、Ensembl、UniProtKB/Swiss-Prot 2026_04、GEO GSE61989（GPL6244）。访问日期 [YYYY-MM-DD]。`;
   const catalog=[
-    ['GEO · GSE61989','表达比较','人脐静脉内皮细胞，12 个样本。按 GPL6244 的 Gene ID 保留各条记录，展示表达矩阵原值和各组均值之差。',[['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989','样本与设计'],['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244','平台注释'],['https://pubmed.ncbi.nlm.nih.gov/25635998/','研究论文']]],
-    ['UniProtKB / Swiss-Prot','蛋白与结构','人类审阅条目按 Gene ID 关联，提取蛋白长度、带明确边界的结构域和重复区及 PDB 交叉引用。数据经整理，遵循 CC BY 4.0。',[['https://www.uniprot.org/','UniProt'],['https://creativecommons.org/licenses/by/4.0/','许可'],['https://www.rcsb.org/','RCSB PDB']]],
-    ['NCBI Gene','基因信息','人类基因的标准符号、别名、Gene ID、染色体位置和 Ensembl 编号。',[[refs.gene,'数据说明'],[refs.geneFile,'下载人类基因表（GZ）']]],
-    ['NCBI RefSeq','功能注释','英文功能摘要来自 UCSC hg38 的 ncbiRefSeqLink 表，按 Gene ID 匹配。中文概述由本项目整理。',[[refs.refseq,'UCSC 注释说明'],[refs.refseqFile,'下载注释表（GZ）']]],
-    ['RMBase v3.0','RNA 修饰','使用 modGene 人类 hg38 数据。基因汇总选 Gene Case，单条转录本选 Transcript Case。',[[refs.modGene,'查询 modGene'],[RM,'字段说明'],[refs.geneMods,'下载基因表（GZ）'],[refs.txMods,'下载转录本表（GZ）']]],
-    ['Ensembl','编号核对','结果中的 ENSG 和 ENST 链接分别打开基因和转录本。官网可能已更新，核对本库记录时请保留版本号。',[[refs.ensembl,'人类基因组'],['https://www.ensembl.org/info/genome/stable_ids/index.html','编号与版本说明']]],
-    ['MyGene.info','联网更新','手动更新成功后，基因详情显示对应的返回记录和同步日期。',[[refs.sync,'注释服务说明']]]
+    ['GEO · GSE61989','表达比较','系列更新于 2018-07-26','人脐静脉内皮细胞（HUVEC），siYAP 处理 30 h，共 12 个样本。按记录展示矩阵原值与组间均值差。',[['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE61989','样本与设计'],['https://pubmed.ncbi.nlm.nih.gov/25635998/','研究论文']]],
+    ['GEO · GPL6244','平台注释','注释日期 2016-08-09','按平台记录编号和 Gene ID 关联 GSE61989 与基因。一个基因可能对应多条记录。',[['https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GPL6244','平台注释']]],
+    ['UniProtKB / Swiss-Prot','蛋白与结构','版本 2026_04','人类审阅条目按 Gene ID 关联，提取蛋白长度、带明确边界的结构域和重复区及 PDB 交叉引用。数据经整理，遵循 CC BY 4.0。',[['https://www.uniprot.org/','UniProt'],['https://creativecommons.org/licenses/by/4.0/','许可'],['https://www.rcsb.org/','RCSB PDB']]],
+    ['NCBI Gene','基因信息','Homo_sapiens.gene_info','人类基因的标准符号、别名、Gene ID、染色体位置和 Ensembl 编号。',[[refs.gene,'数据说明'],[refs.geneFile,'下载人类基因表（GZ）']]],
+    ['NCBI RefSeq','功能注释','UCSC hg38 · ncbiRefSeqLink','英文功能摘要和 RefSeq 编号按 Gene ID 匹配。中文概述由本项目整理。',[[refs.refseq,'UCSC 注释说明'],[refs.refseqFile,'下载注释表（GZ）']]],
+    ['RMBase v3.0','RNA 修饰','版本 v3.0 · hg38','使用 modGene 人类数据。基因汇总选 Gene Case，单条转录本选 Transcript Case。',[[refs.modGene,'查询 modGene'],[RM,'字段说明'],[refs.geneMods,'下载基因表（GZ）'],[refs.txMods,'下载转录本表（GZ）']]],
+    ['Ensembl','编号核对','GRCh38 · RMBase hg38 编号','ENSG 和 ENST 链接分别打开基因和转录本。官网可能已更新，核对本库记录时请保留编号末尾的版本号。',[[refs.ensembl,'人类基因组'],['https://www.ensembl.org/info/genome/stable_ids/index.html','编号与版本说明']]],
+    ['MyGene.info','联网更新','接口 v3 · 按需查询','手动更新成功后，基因详情显示对应的返回记录和同步日期。',[[refs.sync,'注释服务说明']]],
+    ['Europe PMC / PubMed','文献检索','按需联网检索','在研究台查论文时检索 Europe PMC，失败时改查 PubMed。引用所选文献时请另列原文题录。',[]]
   ];
   $('sources').innerHTML=`<div class="libtitle row"><h1>数据来源</h1><a href="#search" class="tiny-link">${icon('search')}查询基因</a></div>
-    <p class="libdesc">人类 · GRCh38 / hg38　基线整理于 2026 年 12 月 7 日。${isLocal?'查询可离线使用':'数据载入后，查询在当前浏览器中完成'}，打开外部链接需要联网。官网文件可能随版本更新。</p>
-    <div class="card source-catalog">${catalog.map(([name,topic,desc,links])=>`<div class="source-item"><div><h2>${name}</h2><span>${topic}</span></div><div><p>${desc}</p><div class="source-links">${links.map(([url,label])=>link(url,label)).join('')}</div></div></div>`).join('')}</div>
+    <p class="libdesc">人类 · GRCh38 / hg38　基因与修饰基线整理于 2026 年 12 月 7 日。各来源的版本和更新日期见下表。${isLocal?'查询可离线使用':'数据载入后，查询在当前浏览器中完成'}，打开外部链接需要联网。</p>
+    <section class="card citation"><div class="row"><h2>引用格式</h2><button class="outline" data-action="citation">${icon('copy')}复制引用</button></div>
+      <p id="citationText">${esc(citation)}</p><p class="note">填写访问日期，保留实际使用的数据来源。</p></section>
+    <div class="card source-catalog">${catalog.map(([name,topic,version,desc,links])=>`<div class="source-item"><div><h2>${name}</h2><span>${topic}</span></div><div><p class="source-version">${version} · 快照日期未记录</p><p>${desc}</p>${links.length?`<div class="source-links">${links.map(([url,label])=>link(url,label)).join('')}</div>`:''}</div></div>`).join('')}</div>
     <div class="card source-paper">${icon('book')}<div><h2>RMBase 数据库论文</h2>
       <p>${link(refs.paper,'RMBase v3.0: decode the landscape, mechanisms and functions of RNA modifications')}</p>
       <div class="note">Nucleic Acids Research, 2024, 52(D1), D273–D284. ${link('https://doi.org/10.1093/nar/gkad1070','DOI 10.1093/nar/gkad1070')}　·　PMID 37956310</div></div></div>
@@ -480,7 +643,7 @@ function navigate(initial=false){
   currentPage=route==='sources'?'sources':db&&['data','stars','compare','study'].includes(route)?route:db&&!route&&pendingSearch===null?'study':'search';
   clearTimeout(queryTimer);
   if($('panel').open)$('panel').close();
-  $('suggest').hidden=true;
+  closeSuggestions();
   if(currentPage!=='compare')stopPairTask();
   document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==currentPage);
   document.querySelectorAll('a[data-page]').forEach(a=>{
@@ -490,14 +653,11 @@ function navigate(initial=false){
   });
   if(currentPage==='search'&&db){
     const q=searchParam(location.hash);
-    if(route==='assistant'&&!initial)openChat();
-    else if(q)choose(q,true);
-    else if(!route&&!initial){
-      $('term').value='';
-      showGene(geneById(7157),'',false,false);
-    }else if(!initial){
-      history.replaceState(null,'',recordHash(gene,profile));
-      showGene(gene,profile?.acc,true,false);
+    if(q)choose(q,true);
+    else if(!initial){
+      if(!recentQuery)$('term').value='';
+      showGene(geneById(recentQuery?.id||7157),recentQuery?.acc,!!recentQuery,false);
+      if(route==='assistant')openChat();
     }
   }else if(currentPage==='study')Study.open();
   else if(currentPage==='compare')openPairPage();
@@ -508,37 +668,42 @@ function navigate(initial=false){
   window.scrollTo(0,0);
 }
 function bind(){
-  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}${isLocal?'':link(releases,'下载 Windows 本地版')}`;
+  $('footerSources').innerHTML=`<a href="#sources">数据来源</a>${link(refs.gene,'NCBI Gene')}${link(refs.refseq,'RefSeq')}${link(RM,'RMBase v3.0')}`;
+  if(!isLocal)$('footerSources').insertAdjacentHTML('afterend',`<div class="windows-download">
+    <div class="source-links">${link(releases,'下载 Windows 本地版')}<span>v1.2.0 · 2026-12-13 更新 · 64 位</span></div>
+    <p>网页版可直接查库。本地版可离线查询，并能在本机运行 Qwen3。</p>
+    <div class="source-links">${link(litePackage,'精简版 · 48.54 MB（不含模型）')}${link(releases,'完整离线版 · 合并后 3.26 GB（含两款模型）')}</div>
+  </div>`);
   $('searchBtn').disabled=false;
   $('lookup').onsubmit=e=>{e.preventDefault();if($('term').value.trim())choose($('term').value.trim())};
+  bindGeneOptions($('term'),$('suggest'),g=>showGene(geneById(g.id),g.acc));
   $('term').oninput=()=>{
-    clearTimeout(queryTimer);
     if(!db&&pendingSearch!==null&&$('loadHint')){
       pendingSearch=null;
       $('loadHint').textContent='可先提交查询，数据加载完成后将自动显示结果。';
     }
-    const q=$('term').value.trim();
-    $('suggest').hidden=true;
-    if(q&&db)queryTimer=setTimeout(()=>{
-      const options=suggestions(q);
-      $('suggest').innerHTML=options.map(g=>`<button type="button" data-pick="${g.id}" data-acc="${g.acc||''}"><b>${esc(g.symbol)}</b><span>${esc(g.acc||g.name)}</span></button>`).join('');
-      $('suggest').hidden=!options.length
-    },160);
-  };
-  $('lookup').onkeydown=e=>{
-    if(e.key==='Escape'){$('suggest').hidden=true;$('term').focus();return}
-    if(!['ArrowDown','ArrowUp'].includes(e.key)||$('suggest').hidden)return;
-    e.preventDefault();
-    const els=[$('term'),...$('suggest').querySelectorAll('button')];
-    els[(els.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+els.length)%els.length].focus();
   };
   document.addEventListener('click',e=>{
-    if(!e.target.closest('#lookup'))$('suggest').hidden=true;
     if(e.target===$('panel')){const box=$('panel').getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)$('panel').close()}
     const btn=e.target.closest('button');
     if(!btn)return;
     const d=btn.dataset;
     if(d.action==='close')return $('panel').close();
+    if(d.action==='citation')return copyCitation();
+    if(d.lang){
+      summaryLanguage=d.lang;
+      const box=btn.closest('.summary');
+      box.innerHTML=summaryHTML(gene);
+      box.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+      return;
+    }
+    if(d.action==='expandSummary'){
+      const more=$('summaryMore');
+      more.hidden=!more.hidden;
+      btn.setAttribute('aria-expanded',String(!more.hidden));
+      btn.textContent=more.hidden?'展开全文':'收起全文';
+      return;
+    }
     if(d.action==='retry')return location.reload();
     if(btn.closest('.examples'))return choose(btn.textContent);
     if(!db){if(d.action==='chat')choose('');return}
@@ -636,9 +801,15 @@ async function boot(){
     setModelStatus(status);
     db=new SQL.Database(bytes);
     const typed=$('term').value,previous=restoreSettings(status);
-    showGene(geneById(previous?.[0]||7157),typeof previous?.[1]==='string'?previous[1]:'',!!previous,false);
+    restoreQuery();
+    if(previous)rememberQuery(geneById(previous[0]),typeof previous[1]==='string'?previous[1]:'');
+    showGene(geneById(recentQuery?.id||7157),recentQuery?.acc,!!recentQuery,false);
+    if(typed.trim()&&!location.hash&&document.activeElement===$('term'))history.replaceState(null,'','#search');
     navigate(true);
-    if(typed&&currentPage==='search')$('term').value=typed;
+    if(typed&&currentPage==='search'){
+      $('term').value=typed;
+      if(pendingSearch===null&&document.activeElement===$('term'))$('term').dispatchEvent(new Event('input'));
+    }
     if(pendingSearch&&currentPage==='search')choose(pendingSearch);
     else if(pendingSearch===''||location.hash==='#assistant')openChat();
     pendingSearch=null;
