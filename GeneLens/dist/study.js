@@ -285,6 +285,8 @@ const Study=(()=>{
       ${link(pmid(15477601),'Yang 等，2004 · PMID 15477601')} · ${link('https://pmc.ncbi.nlm.nih.gov/articles/PMC524069/','查看原文与图表')}</div>`;
   }
   function caution(text){
+    // The assistant includes the chart's own disclaimer verbatim. Check the rest of the note.
+    text=text.replaceAll(limits(),'');
     if(/显著|顯著|p\s*[=<]|统计学意义|統計學意義|significan/i.test(text))return '请补充检验方法和统计结果，均值差本身不支持显著性判断。';
     if(/导致|導致|引起|证明|證明|直接|调控|調控|caus|prove/i.test(text))return '请核对干预对象和独立实验证据。表达表只支持组间描述。';
     return '';
